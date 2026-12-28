@@ -66,10 +66,18 @@ export function normalise(raw) {
     id: String(t.id), ...(t.root ? { root: String(t.root) } : {}), ...linked(t), title: String(t.title), area: t.area, mins: +t.mins,
     start: isTime(t.start) ? t.start : "",
     repeat: Array.isArray(t.repeat) ? t.repeat.filter((d) => d >= 0 && d <= 6) : null, ...("every" in t ? { every: +t.every === 2 ? 2 : 1 } : {}),
+    ...("cut" in t ? { cut: isObj(t.cut) ? { at: +t.cut.at || 0, until: isKey(t.cut.until) ? t.cut.until : null } : null } : {}), // deleted from a day on: when, and where it stopped before that
+   
     date: isKey(t.date) ? t.date : null, from: isKey(t.from) ? t.from : s.createdOn, until: isKey(t.until) ? t.until : null,
     // A subtask follows its task unless it has its own date or time. Left out when absent, so data from an older version can be told apart.
     subs: list(t.subs).map((x) => ({ id: String(x.id), title: String(x.title), ...linked(x), ...("start" in x ? { start: isTime(x.start) ? x.start : "" } : {}), ...("date" in x ? { date: isKey(x.date) ? x.date : null } : {}) })),
   })).filter((t) => t.repeat?.length || t.date);
+  // Deleted tasks and targets, whole, so they can be put back or copied. One that's also still in use wasn't deleted after all.
+  if (Array.isArray(raw.archive)) {
+    const used = new Set([...s.tasks, ...(s.targets || [])].map((x) => x.id));
+    s.archive = list(raw.archive).filter((x) => x.id && isObj(x.item) && x.item.title && AREAS.includes(x.item.area) && (x.kind === "target" ? isKey(x.item.date) : x.kind === "task" && Array.isArray(x.item.subs) && (x.item.repeat || isKey(x.item.date))) && !used.has(String(x.id)))
+      .map((x) => ({ id: String(x.id), kind: x.kind, at: +x.at || 0, item: x.item, ...(Array.isArray(x.links) ? { links: x.links.map(String) } : {}) }));
+  }
   s.labels = list(raw.labels).filter((l) => l.id && l.name).map((l) => ({ id: String(l.id), name: String(l.name), about: String(l.about || "other"),
     // Left out when absent, which is how data saved before notes existed is told apart from "all notes deleted".
     ...(Array.isArray(l.notes) ? { notes: list(l.notes).filter((n) => n.id && n.text).map((n) => ({ id: String(n.id), text: String(n.text) })) } : {}) }));
@@ -153,6 +161,7 @@ export function editTask(s, id, day, change) {
     s.tasks.push(t);
     carry(day, t.id, change.date);
   } else {
+    if ("until" in change && change.until !== old.until && old.cut) old.cut = null;
     if (!change.repeat && change.date !== (old.date || day)) carry(old.date || day, id, change.date);
     if (!old.repeat && change.repeat) old.from = old.date < day ? old.date : day;
     Object.assign(old, change);
@@ -221,9 +230,78 @@ export function targetSteps(s, id, key) {
   return r;
 }
 /** Removes a target. Its tasks stay, on their own. */
-export function dropTarget(s, id) {
+export function dropTarget(s, id, now) {
+  const t = (s.targets || []).find((x) => x.id === id);
+  if (t && now) s.archive = [...(s.archive || []), { id, kind: "target", at: now, item: t, links: s.tasks.flatMap((k) => [k, ...k.subs]).filter((x) => x.target === id).map((x) => x.id) }];
   s.targets = (s.targets || []).filter((t) => t.id !== id);
   for (const t of s.tasks) for (const x of [t, ...t.subs]) if (x.target === id) x.target = null;
+}
+
+/* ---------- deleting, the archive and copies ---------- */
+/** Deletes a task from `day` on. What's already happened stays, and what's taken off the lists goes to the archive. */
+export function deleteTask(s, id, day, now) {
+  const t = s.tasks.find((x) => x.id === id), cut = t.repeat && lastCut(s, t, day, dateKey(now));
+  if (t.repeat && cut > t.from) { t.cut = { at: now, until: t.until }; t.until = cut; return; }
+  s.tasks = s.tasks.filter((x) => x !== t);
+  s.archive = [...(s.archive || []), { id, kind: "task", at: now, item: t }];
+}
+/** Everything finished or deleted, newest first: { id, kind, at, item, why, back }. `back` is true for what can be put back. */
+export function archiveList(s, now) {
+  const key = dateKey(now), out = { done: [], gone: [] };
+  for (const x of s.archive || []) out.gone.push({ ...x, why: "Deleted", back: true });
+  for (const t of s.targets || []) if (t.reached) out.done.push({ id: t.id, kind: "target", at: t.reached, item: t, why: "Reached" });
+  for (const t of s.tasks) {
+    const d = dayState(s, t.date, t.id), row = (at, why, back) => ({ id: t.id, kind: "task", at, item: t, why, back });
+    if (t.repeat) {
+      if (t.cut) out.gone.push(row(t.cut.at, "Deleted", true));
+      else if (t.until && t.until <= key) out.done.push(row(atTime(t.until), "Ended"));
+    } else if (d.done) out.done.push(row(atTime(t.date, t.start || "12:00"), "Finished"));
+    else if (d.removed) out.gone.push(row(atTime(t.date, t.start || "12:00"), "Deleted", true));
+    else if (d.letGo) out.gone.push(row(atTime(t.date, t.start || "12:00"), "Let go"));
+  }
+  for (const l of [out.done, out.gone]) l.sort((a, b) => b.at - a.at);
+  return out;
+}
+/** Puts a deleted task or target back as it was. */
+export function putBack(s, id) {
+  const x = (s.archive || []).find((a) => a.id === id), t = s.tasks.find((a) => a.id === id);
+  if (x) {
+    s.archive = s.archive.filter((a) => a !== x);
+    if (x.kind === "task") s.tasks.push(x.item);
+    else {
+      (s.targets ??= []).push(x.item);
+      for (const k of s.tasks) for (const y of [k, ...k.subs]) if (x.links?.includes(y.id) && !y.target) y.target = id;
+    }
+  } else if (t?.cut) { t.until = t.cut.until; t.cut = null; } else if (t) setDay(s, t.date, id, { removed: false });
+}
+/** Removes something from the archive for good. Time that was recorded stays. */
+export function removeForGood(s, id) {
+  if (s.targets?.some((t) => t.id === id)) dropTarget(s, id);
+  s.archive = (s.archive || []).filter((a) => a.id !== id);
+  s.tasks = s.tasks.filter((t) => t.id !== id);
+  for (const d of Object.values(s.days)) delete d[id];
+}
+/** A fresh copy of a task, with nothing ticked and no dates. */
+export function copyTask(s, t) {
+  const open = (id) => (openTargets(s).some((x) => x.id === id) ? id : null);
+  return { title: t.title, details: t.details || "", area: t.area, mins: t.mins, start: t.start, repeat: t.repeat && [...t.repeat], every: t.every || 1, date: "", until: null, target: open(t.target),
+    subs: t.subs.map((x) => ({ id: uid(), title: x.title, details: x.details || "", start: x.start || "", date: null, target: open(x.target) })) };
+}
+/** The first day on or after `day` that a task with these repeat days happens. */
+export const firstOn = (repeat, day) => { let k = day; while (repeat.length && !repeat.includes(weekday(k))) k = addDays(k, 1); return k; };
+/** The tasks that belong to a target, whether or not it's been deleted. A task that was moved to another day counts once. */
+export function tasksOf(s, id) {
+  const links = (s.archive || []).find((a) => a.id === id)?.links, all = new Map();
+  for (const t of s.tasks) if ((links ? links.includes(t.id) : t.target === id) && !t.cut && !dayState(s, t.date, t.id).removed) all.set(t.root || t.id, t);
+  return [...all.values()];
+}
+/** Copies a target's tasks to a new one. Their dates move by as much as the target's did, and never into the past. */
+export function copyTasks(s, tasks, from, to, today) {
+  const gap = Math.round((atTime(to.date, "12:00") - atTime(from.date, "12:00")) / (24 * 60 * MIN)), moved = (k) => { const x = addDays(k, gap); return x < today ? today : x; };
+  for (const t of tasks) {
+    const day = moved(t.repeat ? t.from : t.date), start = t.repeat ? firstOn(t.repeat, day) : day, until = t.repeat && t.until ? addDays(t.until, gap) : null;
+    s.tasks.push({ id: uid(), ...copyTask(s, t), target: to.id, date: t.repeat ? null : start, from: start, until: until && until > start ? until : null });
+  }
 }
 
 /* ---------- timers ---------- */

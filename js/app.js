@@ -35,7 +35,7 @@ addEventListener("storage", (e) => {
   if (e.key === S.KEY) { state = load(); if (!ui.sheet) render(); } });
 
 /* ---------- screen state ---------- */
-const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: -1, verse: 0, verseOpen: false, seenFrom: Date.now(), calm: null, focusTask: null, focusDay: null, focusTarget: null, focusTab: null, alert: null };
+const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: -1, verse: 0, verseOpen: false, seenFrom: Date.now(), calm: null, focusTask: null, focusDay: null, focusTarget: null, focusTab: null, archive: null, alert: null };
 const commit = () => { save(); render(); };
 
 /* ---------- the person's own Google Sheet ---------- */
@@ -436,7 +436,19 @@ function dayLog(key) {
 const entryName = (e) => (e.kind === "label" && labelBy(e.ref)?.name) || (e.kind === "task" && taskBy(e.ref)?.title) || e.name;
 
 /* ---------- settings ---------- */
+function viewArchive() {
+  const all = S.archiveList(state, now()), tab = ui.archive.tab, list = all[tab], shown = list.slice(0, ui.archive.show), name = { task: "Task", target: "Target" };
+  const facts = (x) => [name[x.kind], `${x.why} ${fmt(S.dateKey(x.at), { day: "numeric", month: "short", year: "numeric" })}`, x.kind === "task" && (x.item.repeat?.length ? repeatText(x.item) : ""), x.kind === "task" && x.item.subs.length ? plural(x.item.subs.length, "subtask") : ""].filter(Boolean).join(" · ");
+  return `<div class="settings"><header class="top">${round("archive-close", "left", "Back to Settings")}<h1>Archive</h1></header>
+    ${seg("archive-tab", [["done", `Completed (${all.done.length})`], ["gone", `Deleted (${all.gone.length})`]], tab, "What to show")}
+    ${shown.map((x) => { const on = `data-id="${esc(x.id)}"`; return `<section class="card kept"><span class="pill ${areaClass(x.item.area)}">${x.item.area}</span><h2>${esc(x.item.title)}</h2><p class="soft">${facts(x)}</p>
+      <div class="btns">${btn("clone", "Clone", "dark", on)}${x.back ? btn("put-back", "Put it back", "", on) : ""}</div><div class="btns">${btn("drop", "Remove for good", "quiet", on)}</div></section>`; }).join("")}
+    ${list.length ? "" : `<div class="empty"><h2>Nothing here yet</h2><p>${tab === "done" ? "Tasks and targets you finish are kept here." : "Tasks and targets you delete are kept here, in case you want them back."}</p></div>`}
+    ${list.length > shown.length ? `<div class="btns">${btn("archive-more", `Show ${Math.min(20, list.length - shown.length)} more`)}</div>` : ""}</div>`;
+}
+const inArchive = (id) => { const { done, gone } = S.archiveList(state, now()); return [...gone, ...done].find((x) => x.id === id); };
 function viewSettings() {
+  if (ui.archive) return viewArchive();
   const s = state.settings;
   return `<div class="settings"><header class="top"><h1>Set it up <span>your way</span></h1></header>
     <section class="card"><h2>Your waking hours</h2><p class="soft">Percentages are worked out from these.</p><div class="pair"><label>From<input type="time" id="wakeStart" data-set="wakeStart" value="${s.wakeStart}"></label><label>To<input type="time" id="wakeEnd" data-set="wakeEnd" value="${s.wakeEnd}"></label></div></section>
@@ -444,6 +456,7 @@ function viewSettings() {
       <label class="switch"><input type="checkbox" id="sound" data-set="sound" ${s.sound ? "checked" : ""}><span>Play a soft sound when a session ends</span></label></section>
     <section class="card"><header class="row"><h2>Distraction labels</h2>${btn("label-edit", "Add label", "small dark")}</header>
       ${state.labels.length ? `<ul class="plain">${state.labels.map((l) => `<li><button data-act="label-edit" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><small>${plural(l.notes?.length || 0, "note")}</small></button></li>`).join("")}</ul>` : `<p class="soft">Labels are whatever pulls you away: a name, a team, an app.</p>`}</section>
+    <section class="card"><h2>Archive</h2><p class="soft">Everything you've finished or deleted. Copy it to use it again, or put back something you deleted.</p><div class="btns">${btn("archive", "Open the archive", "dark")}</div></section>
     <section class="card"><h2>Google Sheet</h2>${state.example ? `<p class="soft">Clear the example data first, then you can connect a Sheet.</p>` : sync.on ? `<p class="soft" id="sync-state" role="status">${syncState()}</p><div class="btns">${btn("sync-now", "Save now")}${btn("sync-share", "Connect another device")}</div><div class="btns">${btn("sync-off", "Disconnect", "quiet")}</div>`
       : `<p class="soft">Keep your tasks and records in your own private Sheet, and share them between your phone and laptop.</p><div class="btns">${btn("sync-setup", "Connect a Sheet", "dark")}${btn("sync-join", "I have a connection code")}</div>`}</section>
     ${sync.on && !state.example ? `<section class="card"><h2>Add from your Sheet</h2>${sync.canAdd ? `<p class="soft">Fill in a row on the <b>Add to Closer</b> page and tick <b>Ready</b>. Closer picks it up within a couple of minutes while it's open.</p>${sync.wrong ? `<p class="error">${plural(sync.wrong, "row")} on that page ${sync.wrong === 1 ? "needs" : "need"} fixing. The Status column says what's wrong.</p>` : ""}<div class="btns">${btn("sync-now", "Check now")}</div>`
@@ -469,14 +482,15 @@ const SCRIPT_STEPS = [
   "That's it. Come back here and check.",
 ];
 const SHEETS = {
-  target: ({ id, draft: t, error }) => `<h1 id="sheet-title" tabindex="-1">${id ? "Edit target" : "Add a target"}</h1>
+  target: ({ id, draft: t, error, clone }) => `<h1 id="sheet-title" tabindex="-1">${id ? "Edit target" : clone ? "Clone this target" : "Add a target"}</h1>${clone ? "<p>Choose a new date. You can change anything else too.</p>" : ""}
     <label>What are you working towards?<input id="g-title" maxlength="80" value="${esc(t.title)}" placeholder="A goal, a milestone" autocomplete="off"></label>
     <div class="field"><span>Area of life</span>${chips("t-area", AREAS.map((a) => [a, a]), t.area, "Area of life")}</div>
     <div class="pair"><label>Ready by<input type="date" id="g-date" value="${t.date}"></label><label>Time <small>optional</small><input type="time" id="g-time" value="${t.time}"></label></div>
     <p class="soft">Without a time, it counts down to the end of that day.</p>
+    ${clone?.tasks ? `<div class="field"><span>${clone.tasks === 1 ? "Copy its task too?" : `Copy its ${clone.tasks} tasks too?`}</span>${seg("t-with", [["yes", "Yes, copy"], ["no", "No, just the target"]], clone.with, "Copy its tasks too")}<small>Their dates move along with the new date.</small></div>` : ""}
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
     <div class="btns">${btn("target-save", id ? "Save changes" : "Add target", "dark")}</div>
-    ${id ? `<div class="btns">${btn("target-delete", "Delete target", "quiet")}</div>` : ""}`,
+    ${id ? `<div class="btns">${btn("target-drop", `${icon("bin")} Delete target`, "danger", `data-id="${esc(id)}"`)}</div>` : ""}`,
 
   move: ({ id, why, other, date, time, error }) => `<h1 id="sheet-title" tabindex="-1">Reschedule <span>${esc(targetBy(id)?.title)}</span></h1>
     <div class="field"><span>What happened?</span>${chips("move-why", [...MOVED_WHY.map((w) => [w, w]), ["other", "Other"]], why, "What happened")}</div>
@@ -484,7 +498,7 @@ const SHEETS = {
     <div class="pair"><label>New date<input type="date" id="m-date" value="${date}"></label><label>Time <small>optional</small><input type="time" id="m-time" value="${time}"></label></div>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
     <div class="btns">${btn("move-save", "Set the new date", "dark")}</div>
-    <div class="btns">${btn("target-delete", "Delete this target instead", "quiet")}</div>`,
+    <div class="btns">${btn("target-drop", "Delete this target instead", "quiet", `data-id="${esc(id)}"`)}</div>`,
 
   attach: ({ id }) => {
     const key = today(), line = (t, x) => { const other = x.target && x.target !== id && targetBy(x.target); return `<li><button data-act="attach" data-id="${esc(t.id)}" ${x === t ? "" : `data-sub="${esc(x.id)}"`} aria-pressed="${x.target === id}"><i>${icon("check")}</i><span>${esc(x.title)}<small>${[x === t ? (t.repeat ? repeatText(t) : fmt(t.date, { weekday: "short", day: "numeric", month: "short" })) : "", other ? `Now attached to ${esc(other.title)}` : ""].filter(Boolean).join(" · ")}</small></span></button></li>`; };
@@ -546,12 +560,13 @@ const SHEETS = {
       <div class="btns">${deleteBtn(id, day)}</div>`;
   },
 
-  editor: ({ draft: t, id, error }) => `<h1 id="sheet-title" tabindex="-1">${id ? "Edit task" : "Add a task"}</h1>
+  editor: ({ draft: t, id, error, clone }) => `<h1 id="sheet-title" tabindex="-1">${id ? "Edit task" : clone ? "Clone this task" : "Add a task"}</h1>${clone ? "<p>Choose a new date. You can change anything else too.</p>" : ""}
     <label>What is it?<input id="e-title" maxlength="80" value="${esc(t.title)}" placeholder="Exercise" autocomplete="off"></label>
     <div class="field"><span>Area of life</span>${chips("e-area", AREAS.map((a) => [a, a]), t.area, "Area of life")}</div>
     <div class="pair"><label>Start time <small>optional</small><input type="time" id="e-start" value="${t.start}"></label><label>Minutes needed<input type="number" inputmode="numeric" min="1" max="960" id="e-mins" value="${esc(t.mins)}"></label></div>
     <div class="field"><span>When</span>${seg("e-repeat", [["once", "Just this day"], ["weekly", "Repeats"]], t.repeat ? "weekly" : "once", "When")}
-      ${t.repeat ? `<div class="days" role="group" aria-label="Days it repeats">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button data-act="e-day" data-v="${d}" aria-pressed="${t.repeat.includes(d)}" aria-label="${S.DAY_NAMES[d]}">${S.DAY_NAMES[d].slice(0, 2)}</button>`).join("")}</div>` : `<label><input type="date" id="e-date" aria-label="Date" value="${t.date || ui.sheet.day}"></label>`}${t.repeat ? seg("e-every", [["1", "Every week"], ["2", "Every 2 weeks"]], t.every === 2 ? "2" : "1", "How often") : ""}${id && t.repeat ? "<small>Changes apply to every day it repeats.</small>" : ""}
+      ${t.repeat ? `<div class="days" role="group" aria-label="Days it repeats">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button data-act="e-day" data-v="${d}" aria-pressed="${t.repeat.includes(d)}" aria-label="${S.DAY_NAMES[d]}">${S.DAY_NAMES[d].slice(0, 2)}</button>`).join("")}</div>` : `<label><input type="date" id="e-date" aria-label="Date" value="${t.date || (clone ? "" : ui.sheet.day)}"></label>`}${t.repeat ? seg("e-every", [["1", "Every week"], ["2", "Every 2 weeks"]], t.every === 2 ? "2" : "1", "How often") : ""}${id && t.repeat ? "<small>Changes apply to every day it repeats.</small>" : ""}
+      ${t.repeat && !id ? `<label>Starts on<input type="date" id="e-date" value="${t.date || (clone ? "" : ui.sheet.day)}"></label>` : ""}
       ${t.repeat ? `<label>Until <small>optional, the last day</small><input type="date" id="e-until" value="${t.until ? S.addDays(t.until, -1) : ""}"></label>` : ""}</div>
     <label>Instructions <small>optional</small><textarea id="e-details" rows="${t.details ? 4 : 2}" maxlength="3000">${esc(t.details)}</textarea></label>
     ${targetSelect("e-target", t.target, "Part of a target", "None")}
@@ -593,9 +608,15 @@ const SHEETS = {
   delete: ({ id, day }) => {
     const t = taskBy(id), long = { weekday: "long", day: "numeric", month: "long" }, on = day === today() ? "today" : fmt(day, long);
     const cut = t.repeat && S.lastCut(state, t, day, today()), more = t.repeat && !(t.until && cut >= t.until), tracked = state.entries.some((e) => e.kind === "task" && e.ref === id) || state.active?.ref === id;
-    return `<h1 id="sheet-title" tabindex="-1">Are you sure <span>you want to delete this?</span></h1><p><b>${esc(t.title)}</b></p>${t.repeat ? `<p>It repeats: ${repeatText(t)}. Choose what to delete.</p>` : t.subs.length ? `<p>Its ${plural(t.subs.length, "subtask")} will go too.</p>` : ""}${tracked ? "<p>Time you've already recorded stays counted.</p>" : ""}
+    return `<h1 id="sheet-title" tabindex="-1">Are you sure <span>you want to delete this?</span></h1><p><b>${esc(t.title)}</b></p>${t.repeat ? `<p>It repeats: ${repeatText(t)}. Choose what to delete.</p>` : t.subs.length ? `<p>Its ${plural(t.subs.length, "subtask")} will go too.</p>` : ""}<p>You can put it back from the Archive, in Settings.${tracked ? " Time you've already recorded stays counted." : ""}</p>
       <div class="btns up">${!t.repeat ? btn("delete-all", "Yes, delete it", "danger big") : `${S.tasksOn(state, day).includes(t) ? btn("delete-day", `Only ${on}`, "danger big") : ""}${more ? btn("delete-all", cut <= t.from ? "Every day it repeats" : `${cut === today() ? "Today" : fmt(cut, long)} and every day after`, "danger big") : ""}`}${btn("delete-no", "Keep it", "big")}</div>`;
   },
+
+  "delete-target": ({ id }) => `<h1 id="sheet-title" tabindex="-1">Are you sure <span>you want to delete this target?</span></h1><p><b>${esc(targetBy(id)?.title)}</b></p><p>Its tasks are kept. You can put it back from the Archive, in Settings.</p>
+    <div class="btns up">${btn("target-delete", "Yes, delete it", "danger big")}${btn("close", "Keep it", "big")}</div>`,
+
+  drop: ({ id }) => { const x = inArchive(id); return `<h1 id="sheet-title" tabindex="-1">Are you sure <span>you want to remove this for good?</span></h1><p><b>${esc(x.item.title)}</b></p><p>You won't be able to clone it or put it back.${x.kind === "task" ? " Its ticks go too. Time you've recorded stays counted." : x.why === "Reached" ? " It also stops counting as a completed target in Progress." : ""}</p>
+    <div class="btns up">${btn("drop-yes", "Yes, remove it for good", "danger big")}${btn("close", "Keep it", "big")}</div>`; },
 
   sure: ({ id, day, sub }) => {
     const t = taskBy(id), left = subsLeft(t, day), part = sub && t.subs.find((x) => x.id === sub), last = part && left.length < 2, live = !part && state.active?.kind === "task" && state.active.ref === id;
@@ -704,6 +725,7 @@ function render() {
 }
 function showVerse() { ui.verseOpen = ui.fade = true; render(); ui.fade = false; $(".words").focus({ preventScroll: true }); }
 function go(view) {
+  ui.archive = null;
   closeSheet(); ui.calm = null;
   ui.focusDay = ui.focusTarget = null;
   ui.focusTask = view === "focus" && state.active?.kind === "task" ? state.active.ref : null;
@@ -861,10 +883,6 @@ function nextReview(change) {
 const reasonText = () => REVIEW_REASONS[ui.sheet.reason]?.[0];
 function endLeft(at) { const a = state.active; S.closeActive(state, Math.max(a.start, at)); closeSheet(); commit(); }
 const deleteBtn = (id, day) => btn("delete", `${icon("bin")} Delete task`, "danger", `data-id="${esc(id)}" data-day="${day}"`);
-function forget(id) { // a one-off task that's deleted takes its ticks with it; time already recorded stays
-  state.tasks = state.tasks.filter((t) => t.id !== id);
-  for (const d of Object.values(state.days)) delete d[id];
-}
 
 const ACTIONS = {
   goto: (d) => go(d.v),
@@ -895,26 +913,26 @@ const ACTIONS = {
   edit: (d) => edit(d.id, d.day),
 
   "e-area": (d) => { readDraft().area = d.v; drawSheet(); },
-  "e-repeat": (d) => { const t = readDraft(); t.repeat = d.v === "weekly" ? [S.weekday(t.date || ui.sheet.day)] : null; if (!t.repeat) t.date ||= ui.sheet.day; drawSheet(); },
+  "e-repeat": (d) => { const t = readDraft(); t.repeat = d.v === "weekly" ? [S.weekday(t.date || ui.sheet.day)] : null; if (!t.repeat && !ui.sheet.clone) t.date ||= ui.sheet.day; drawSheet(); },
   "e-every": (d) => { readDraft().every = +d.v; drawSheet(); },
   "e-day": (d) => { const t = readDraft(), n = +d.v; t.repeat = t.repeat.includes(n) ? t.repeat.filter((x) => x !== n) : [...t.repeat, n]; drawSheet(); },
   "e-sub": () => { const t = readDraft(); t.subs.push({ id: S.uid(), title: "" }); drawSheet(); $(`#e-sub-${t.subs.length - 1}`).focus(); },
   "e-own": (d) => { readDraft().subs[+d.v].own = true; drawSheet(); $(`#e-subdate-${d.v}`)?.focus(); },
   "e-unsub": (d) => { readDraft().subs.splice(+d.v, 1); drawSheet(); },
   "e-save": () => {
-    const t = readDraft(), { id, day } = ui.sheet, m = Math.round(+t.mins);
-    const error = !t.title ? "Give the task a name." : !(m >= 1 && m <= 960) ? "Enter how many minutes it needs, from 1 to 960." : t.repeat && !t.repeat.length ? "Choose at least one day." : t.repeat && t.until && t.until <= (id && taskBy(id).repeat ? taskBy(id).from : day) ? "Until needs to be after the day it starts." : !t.repeat && !t.date ? "Choose a date." : "";
+    const t = readDraft(), { id, day, clone: copied } = ui.sheet, m = Math.round(+t.mins);
+    const error = !t.title ? "Give the task a name." : !(m >= 1 && m <= 960) ? "Enter how many minutes it needs, from 1 to 960." : t.repeat && !t.repeat.length ? "Choose at least one day." : t.repeat && t.until && t.until <= (id && taskBy(id).repeat ? taskBy(id).from : id ? day : t.date) ? "Until needs to be after the day it starts." : !t.date && !(id && t.repeat) ? (t.repeat ? "Choose the day it starts." : "Choose a date.") : "";
     if (error) { ui.sheet.error = error; drawSheet(); $(".error").scrollIntoView({ block: "center" }); return; }
     const clean = { title: t.title, details: t.details || "", every: t.repeat && t.every === 2 ? 2 : 1, area: t.area, start: t.start, mins: m, repeat: t.repeat, date: t.repeat ? null : t.date, until: (t.repeat && t.until) || null, target: t.target || null, subs: t.subs.filter((x) => x.title).map((x) => ({ id: x.id, title: x.title, details: x.details || "", target: x.target && x.target !== t.target ? x.target : null, start: x.start || "", date: !t.repeat && x.date && x.date !== t.date ? x.date : null })) };
     const saved = id ? S.editTask(state, id, day, clean) : null;
-    if (!id) state.tasks.push({ id: S.uid(), ...clean, from: clean.repeat ? day : clean.date });
+    if (!id) state.tasks.push({ id: S.uid(), ...clean, from: clean.repeat ? S.firstOn(clean.repeat, t.date) : clean.date });
     if (!t.repeat && ui.view === "today") ui.day = t.date;
     if (saved && ui.focusTask === id) {
       const day = saved.date || today(), here = state.active?.ref === saved.id || S.tasksOn(state, today()).includes(saved) || S.subsDue(state, today()).some((x) => x.t === saved);
       Object.assign(ui, { focusTask: here ? saved.id : null, focusDay: day });
       if (ui.lastTask === id) ui.lastTask = saved.id;
     }
-    closeSheet(); commit(); toast(id ? `Changes saved.${clean.date && clean.date !== day ? ` It's now on ${fmt(clean.date, { weekday: "long", day: "numeric", month: "long" })}.` : ""}` : "Task added.");
+    closeSheet(); commit(); toast(id ? `Changes saved.${clean.date && clean.date !== day ? ` It's now on ${fmt(clean.date, { weekday: "long", day: "numeric", month: "long" })}.` : ""}` : copied ? `Copied. It ${clean.repeat ? "starts" : "is"} on ${fmt(state.tasks.at(-1).from, { weekday: "long", day: "numeric", month: "long" })}.` : "Task added.");
   },
   delete: (d) => { // from the editor, what's been typed is kept in case it's not deleted after all
     if (ui.sheet?.name === "editor") readDraft();
@@ -928,9 +946,9 @@ const ACTIONS = {
     closeSheet(); commit(); say();
   },
   "delete-all": () => {
-    const { id, day } = ui.sheet, t = taskBy(id), say = undoable("Task deleted."), cut = t.repeat && S.lastCut(state, t, day, today());
+    const { id, day } = ui.sheet, t = taskBy(id), say = undoable("Task deleted. It's in the Archive, in Settings.");
     if (state.active?.ref === id) S.closeActive(state, now());
-    if (t.repeat && cut > t.from) t.until = cut; else forget(id);
+    S.deleteTask(state, id, day, now());
     if (ui.focusTask === id) ui.focusTask = null;
     closeSheet(); commit(); say();
   },
@@ -940,14 +958,31 @@ const ACTIONS = {
   "focus-tab": (d) => { ui.focusTab = d.v; render(); },
   target: (d) => { ui.focusTask = null; ui.focusTarget = d.id; render(); scrollTo(0, 0); },
   "target-edit": (d) => { const t = targetBy(d.id); openSheet("target", { id: t?.id, draft: t ? { ...t } : { title: "", area: "Jesus", date: "", time: "" } }); if (!t) $("#g-title").focus(); },
+  "t-with": (d) => { readTarget(); ui.sheet.clone.with = d.v; drawSheet(); },
+  "target-drop": (d) => openSheet("delete-target", { id: d.id }),
+  archive: () => { ui.archive = { tab: "done", show: 20 }; render(); scrollTo(0, 0); },
+  "archive-close": () => { ui.archive = null; render(); scrollTo(0, 0); },
+  "archive-tab": (d) => { ui.archive = { tab: d.v, show: 20 }; render(); },
+  "archive-more": () => { ui.archive.show += 20; render(); },
+  clone: (d) => {
+    const { kind, item } = inArchive(d.id);
+    if (kind === "task") return openSheet("editor", { id: null, day: today(), clone: true, draft: S.copyTask(state, item) });
+    openSheet("target", { id: null, draft: { title: item.title, area: item.area, date: "", time: item.time || "" }, clone: { from: item, tasks: S.tasksOf(state, item.id).length, with: "yes" } });
+  },
+  "put-back": (d) => {
+    const { kind, item } = inArchive(d.id), say = undoable(kind === "target" ? "It's back in your targets, in Focus." : item.repeat ? "It's back, and repeats as it did before." : `It's back on ${fmt(item.date, { weekday: "long", day: "numeric", month: "long" })}.`);
+    S.putBack(state, d.id); commit(); say();
+  },
+  drop: (d) => openSheet("drop", { id: d.id }),
+  "drop-yes": () => { S.removeForGood(state, ui.sheet.id); closeSheet(); commit(); toast("Removed for good."); },
   "t-area": (d) => { readTarget().area = d.v; drawSheet(); },
   "target-save": () => {
-    const t = readTarget(), id = ui.sheet.id, old = targetBy(id), moved = !old || old.date !== t.date || old.time !== t.time;
+    const t = readTarget(), { id, clone } = ui.sheet, old = targetBy(id), moved = !old || old.date !== t.date || old.time !== t.time;
     const error = !t.title ? "Give the target a name." : !t.date ? "Choose the date you want it ready by." : moved && S.targetAt(t) <= now() ? "Choose a date and time that's still to come." : "";
     if (error) { ui.sheet.error = error; drawSheet(); $(".error").scrollIntoView({ block: "center" }); return; }
     const { title, area, date, time } = t;
     if (old) Object.assign(old, { title, area, date, time });
-    else { state.targets ??= []; state.targets.push({ id: S.uid(), title, area, date, time, reached: null, moves: [] }); ui.focusTarget = state.targets.at(-1).id; }
+    else { state.targets ??= []; state.targets.push({ id: S.uid(), title, area, date, time, reached: null, moves: [] }); ui.focusTarget = state.targets.at(-1).id; if (clone) { if (clone.with === "yes") S.copyTasks(state, S.tasksOf(state, clone.from.id), clone.from, state.targets.at(-1), today()); Object.assign(ui, { view: "focus", focusTask: null, archive: null }); } }
     closeSheet(); commit(); if (!old) scrollTo(0, 0); toast(old ? "Changes saved." : "Target added.");
   },
   "target-move": (d) => openSheet("move", { id: d.id, why: null, other: "", date: "", time: "" }),
@@ -959,7 +994,7 @@ const ACTIONS = {
     S.rescheduleTarget(t, date, time, reason, now());
     closeSheet(); commit(); toast(`New date set: ${targetDate(t)}. Keep going.`); greet();
   },
-  "target-delete": () => { const say = undoable("Target deleted. Its tasks are kept."); S.dropTarget(state, ui.sheet.id); ui.focusTarget = null; closeSheet(); commit(); say(); },
+  "target-delete": () => { const say = undoable("Target deleted. It's in the Archive, in Settings."); S.dropTarget(state, ui.sheet.id, now()); ui.focusTarget = null; closeSheet(); commit(); say(); },
   "target-task": (d) => edit(null, today(), false, d.id),
   "target-attach": (d) => openSheet("attach", { id: d.id }),
   attach: (d) => {

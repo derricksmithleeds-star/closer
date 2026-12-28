@@ -196,3 +196,14 @@ test("targets reach the Sheet and other devices with the script already in place
   a.state.targets = []; a.state.tasks[0].target = null; await a.sync.now(); await b.sync.now(); // but a real deletion goes through
   assert.deepEqual([b.state.targets, b.state.tasks[0].target], [[], null]);
 });
+
+test("the archive is shared, survives older versions, and putting back isn't undone by them", () => {
+  const s = { ...S.blank(S.atTime(DAY)), tasks: [{ ...task("a"), repeat: [1], date: null, from: "2026-12-21" }, task("b")] }, now = S.atTime(DAY, "12:00");
+  const base = structuredClone(s); S.deleteTask(s, "a", DAY, now); S.deleteTask(s, "b", DAY, now);
+  const both = merge(base, s, { ...base, labels: [{ id: "l", name: "x", about: "other" }] }); assert.deepEqual([both.archive.length, both.tasks.length, both.labels.length], [1, 1, 1]);
+  const old = structuredClone(s); delete old.archive; delete old.tasks[0].cut;
+  const kept = S.normalise(keepNotes(merge(s, s, old), s, s)); assert.deepEqual([kept.archive.length, !!kept.tasks[0].cut], [1, true]);
+  assert.deepEqual(pages(s, now)["Closer tasks"].slice(1).map((r) => r[8]), ["Deleted", "Deleted"]);
+  const back = structuredClone(s); S.putBack(back, "a"); S.putBack(back, "b");
+  const out = S.normalise(keepNotes(merge(s, back, s), back, s)); assert.deepEqual([out.archive.length, out.tasks.length, out.tasks[0].cut], [0, 2, null]);
+});

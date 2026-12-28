@@ -78,7 +78,7 @@ export function takeRows(s, rows, now) {
   // Targets first, so a task can belong to one on the same page.
   for (const r of [...rows].sort((a, b) => isTarget(b) - isTarget(a))) {
     const c = r.cells, wrong = [];
-    if ((s.targets || []).some((t) => t.id === r.id) || s.tasks.some((t) => t.id === r.id)) { added(r); continue; } // another device got here first
+    if ((s.targets || []).some((t) => t.id === r.id) || s.tasks.some((t) => t.id === r.id) || (s.archive || []).some((x) => x.id === r.id)) { added(r); continue; } // another device got here first
     const area = AREAS.find((a) => low(a) === low(c.Area)), date = readDate(plain(c.Date)), time = plain(c["Start time"]) ? readTime(c["Start time"]) : "", { title, details } = named(c.Name);
     if (plain(c.Area) && !area) wrong.push(`Area must be ${AREAS.slice(0, -1).join(", ")} or ${AREAS.at(-1)}.`);
     if (plain(c.Date) && !date) wrong.push("Double-click Date and pick it from the calendar.");

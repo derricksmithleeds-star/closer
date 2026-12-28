@@ -244,3 +244,27 @@ test("deleting a repeating task keeps the days gone by, and today once it's done
   S.setDay(s, DAY, "t1", { done: true });
   assert.equal(S.lastCut(s, t, DAY, DAY), "2026-12-29");
 });
+
+test("what's deleted goes to the archive, and can be put back, copied or removed for good", () => {
+  const s = make(), now = at("12:00"), again = () => S.normalise(structuredClone(s));
+  s.targets = [{ id: "g", title: "Race", area: "Health", date: "2027-02-01", time: "", reached: null, moves: [] }];
+  const one = task({ id: "one", target: "g", details: "Slowly.\nTwice.", subs: [{ id: "x", title: "Warm up", start: "", date: null, target: null }] }), rep = task({ id: "rep", repeat: [1], date: null, from: "2026-12-21", until: "2027-03-02", target: "g" });
+  s.tasks.push(one, rep); S.setDay(s, DAY, "one", { subs: ["x"] }); S.setDay(s, "2026-12-21", "rep", { done: true });
+  const before = structuredClone({ tasks: s.tasks, targets: s.targets });
+  S.deleteTask(s, "one", DAY, now); S.deleteTask(s, "rep", DAY, now);
+  assert.deepEqual(s.tasks.map((t) => [t.id, t.until]), [["rep", DAY]]);
+  assert.equal(S.tasksOn(s, "2026-12-21").length, 1); assert.equal(S.tasksOn(s, DAY).length, 0);
+  assert.deepEqual(S.archiveList(again(), now).gone.map((x) => [x.id, x.back]), [["one", true], ["rep", true]]);
+  S.putBack(s, "one"); S.putBack(s, "rep");
+  assert.deepEqual(S.archiveList(s, now), { done: [], gone: [] });
+  assert.equal(s.tasks.find((t) => t.id === "rep").until, "2027-03-02"); assert.deepEqual(s.days[DAY].one.subs, ["x"]);
+  S.dropTarget(s, "g", now); assert.ok(s.tasks.every((t) => !t.target));
+  assert.equal(S.tasksOf(s, "g").length, 2); // a deleted target still knows its tasks
+  S.putBack(s, "g"); assert.deepEqual(s.targets, before.targets); assert.ok(s.tasks.every((t) => t.target === "g"));
+  const c = S.copyTask(s, one); assert.deepEqual([c.title, c.details, c.date, c.subs[0].title, c.subs[0].id === "x"], ["Gym", "Slowly.\nTwice.", "", "Warm up", false]);
+  const next = { ...s.targets[0], id: "h", date: "2027-02-11" }; s.targets.push(next);
+  S.copyTasks(s, S.tasksOf(s, "g"), s.targets[0], next, DAY);
+  assert.deepEqual(s.tasks.filter((t) => t.target === "h").map((t) => [t.title, t.date, t.from, t.until]).sort(), [["Gym", "2027-01-07", "2027-01-07", null], ["Gym", null, "2027-01-04", "2027-03-12"]].sort());
+  S.toggleTask(s, DAY, one); assert.deepEqual(S.archiveList(s, now).done.map((x) => x.id), ["one"]);
+  S.removeForGood(s, "one"); assert.equal(S.archiveList(s, now).done.length, 0); assert.ok(!s.days[DAY].one);
+});
