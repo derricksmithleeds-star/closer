@@ -5,6 +5,7 @@ import { exampleState } from "./example.js";
 import { createSync, sheetScript, cleanUrl, makeCode, readCode, SYNC_KEY } from "./sync.js";
 
 const { MIN, AREAS } = S;
+const FIRST_VERSE = 15000; // notes have the screen to themselves for this long
 const AWAY = 30 * MIN; // ask about a timer left running this long with the app closed
 const $ = (q, el = document) => el.querySelector(q);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -33,7 +34,7 @@ addEventListener("storage", (e) => {
   if (e.key === S.KEY) { state = load(); if (!ui.sheet) render(); } });
 
 /* ---------- screen state ---------- */
-const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: 0, verse: 0 };
+const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: -1, verse: 0, verseOpen: false, seenFrom: Date.now() };
 const commit = () => { save(); render(); };
 
 /* ---------- the person's own Google Sheet ---------- */
@@ -220,19 +221,26 @@ const subsList = (t, day, d) => `<h2>Subtasks <span>${Math.round(100 / t.subs.le
 function viewDistracted(a) {
   const label = labelBy(a.ref), about = DISTRACTED[label?.about] ? label.about : "other", lines = DISTRACTED[about];
   const n = ui.nudge + ui.verse + Math.floor(a.start / 1000), m = lines[n % lines.length];
+  if (ui.verseOpen) return fullVerse(a, pickVerse(about, n));
   return `<div class="away"><header class="top"><h1>${esc(a.name)} <span>has had your attention for</span></h1></header>
     ${digitsHtml(now() - a.start)}
     <p class="sum">Distracted today <b data-lost>${counter(S.daySummary(state, today(), now()).lost)}</b></p>
     ${notesCard(label)}
     <p class="say">${m.say}</p>
-    ${verseCard(pickVerse(about, n))}
     <div class="do"><h2>One small thing</h2><p>${m.act}</p></div>
     ${lostCard(today())}
-    <p class="fine">A new verse comes every five minutes while this is open. The time is being recorded, not judged.</p>
-    <div class="btns stay">${btn("another", "Another verse", "glass")}${btn("back", "I'm back", "white")}</div>
+    <p class="fine">A verse fills the screen after 15 seconds, then a new one every five minutes. The time is being recorded, not judged.</p>
+    <div class="btns stay">${btn("another", "Show a verse", "glass")}${btn("back", "I'm back", "white")}</div>
   </div>`;
 }
 
+/** The verse on its own. Tapping it goes back to the notes. */
+function fullVerse(a, v) {
+  const size = v.text.length < 110 ? "short" : v.text.length < 240 ? "" : "long";
+  return `<div class="full ${ui.fade ? "fade" : ""}"><p class="mini"><b data-live></b><span>${esc(a.name)}</span></p>
+    <button class="words ${size}" data-act="verse-close"><span class="text">${/^[a-z]/.test(v.text) ? "…" : ""}${esc(v.text)}</span><strong>${esc(v.ref)}</strong><small>World English Bible. Tap to go back to your notes.</small></button>
+    ${btn("back", "I'm back", "white big")}</div>`;
+}
 /** The person's own words for this label, all of them, every time. */
 function notesCard(label) {
   if (!label) return "";
@@ -480,6 +488,7 @@ const NAV = [["today", "Today"], ["focus", "Focus"], ["distracted", "Distracted"
 function render() {
   const away = ui.view === "focus" && state.active?.kind === "label";
   document.body.classList.toggle("night", away);
+  document.body.classList.toggle("verse-on", away && ui.verseOpen);
   const wheel = $(".wheel")?.scrollLeft;
   $("#view").innerHTML = VIEWS[ui.view]();
   if (wheel) $(".wheel")?.scrollTo(wheel, 0);
@@ -487,6 +496,7 @@ function render() {
   drawClock();
   if (ui.sheet?.name === "task") drawSheet();
 }
+function showVerse() { ui.verseOpen = ui.fade = true; render(); ui.fade = false; $(".words").focus({ preventScroll: true }); }
 function go(view) { closeSheet(); ui.view = view; render(); scrollTo(0, 0); }
 function drawClock() {
   const a = state.active;
@@ -522,8 +532,12 @@ function tick() {
     if (n - Math.max(seen, b.start) > AWAY) return openSheet("left", { seen: Math.max(seen, b.start) });
     b.seen = n;
     if (b.kind === "label") {
-      const k = Math.floor((n - b.start) / S.FIVE);
-      if (k !== ui.nudge) { ui.nudge = k; if (k) chime(); if (ui.view === "focus") render(); }
+      const up = n - Math.max(b.start, ui.seenFrom), k = up < FIRST_VERSE ? -1 : Math.floor(up / S.FIVE);
+      if (k > ui.nudge && !ui.sheet) { // a verse never lands on top of a note being written
+        ui.nudge = k;
+        if (k) chime();
+        if (ui.view === "focus") showVerse();
+      }
     }
     if (n - lastSave > 15000) { lastSave = n; store(); }
     drawClock();
@@ -590,7 +604,7 @@ function startLabel(l) {
   S.startLabel(state, l, now());
   state.active.resume ||= ui.resume; // paused on the way here: still know which task to go back to
   ui.resume = null;
-  ui.nudge = 0; ui.verse = 0;
+  Object.assign(ui, { nudge: -1, verse: 0, verseOpen: false, seenFrom: now() });
   save(); go("focus");
 }
 function nextReview(change) {
@@ -703,8 +717,9 @@ const ACTIONS = {
     if (changed) say();
     if (from) { const { name, ...props } = from; openSheet(name, props); }
   },
-  another: () => { ui.verse++; render(); },
-  back: () => { const a = state.active, ms = now() - a.start; S.closeActive(state, now(), { back: true }); ui.resume = a.resume; commit(); openSheet("back", { label: a.name, ref: a.ref, ms, resume: a.resume }); },
+  another: () => { ui.verse++; showVerse(); },
+  "verse-close": () => { ui.verseOpen = false; render(); scrollTo(0, 0); },
+  back: () => { const a = state.active, ms = now() - a.start; S.closeActive(state, now(), { back: true }); ui.resume = a.resume; ui.verseOpen = false; commit(); openSheet("back", { label: a.name, ref: a.ref, ms, resume: a.resume }); },
 
   stuck: (d) => openSheet("stuck", { id: d.id, day: d.day, node: "root" }),
   "stuck-go": (d) => openSheet("stuck", { ...ui.sheet, node: d.v, opened: false }),
@@ -825,6 +840,7 @@ document.addEventListener("change", (e) => {
   else { const n = Math.round(+el.value); if (n >= 1 && n <= +el.max) { state.settings[f] = n; if (f === "work") state.pomo.left = null; } el.value = state.settings[f]; }
   save(); toast("Saved.");
 });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.verseOpen && !ui.sheet) ACTIONS["verse-close"](); });
 sheetEl.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || !e.target.matches("input:not([type=checkbox])")) return;
   e.preventDefault();
