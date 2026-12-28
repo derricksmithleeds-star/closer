@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as S from "../js/store.js";
 import { VERSES, THEMES } from "../js/verses.js";
-import { DISTRACTED, STUCK, ABOUTS, REVIEW_REASONS, GO_LABELS, RETURNED, FINISHED } from "../js/messages.js";
+import { DISTRACTED, STUCK, ABOUTS, REVIEW_REASONS, GO_LABELS, RETURNED, FINISHED, REACHED } from "../js/messages.js";
 
 const DAY = "2026-12-28"; // a Monday
 const at = (t, k = DAY) => S.atTime(k, t);
@@ -197,5 +197,41 @@ test("a subtask with its own date shows on that day until it's ticked", () => {
 
 test("the messages for finishing a task are all different", () => {
   assert.ok(FINISHED.length >= 12 && FINISHED.every(([h, b]) => h && b));
+  assert.ok(REACHED.every(([h, b]) => h && b));
   assert.equal(new Set(FINISHED.map(([h]) => h)).size, FINISHED.length);
+});
+
+test("a target counts its attached tasks and subtasks once each", () => {
+  const s = make(), steps = () => S.targetSteps(s, "g", DAY), now = at("12:00");
+  s.targets = [{ id: "g", title: "Run a race", area: "Health", date: "2027-02-01", time: "", reached: null, moves: [] }];
+  assert.equal(S.targetAt(s.targets[0]), at("00:00", "2027-02-02"));
+  const t = task({ target: "g" }), part = task({ id: "p", date: "2026-12-30", target: null, subs: [{ id: "a", title: "Buy shoes", start: "", date: null, target: "g" }, { id: "b", title: "Other", start: "", date: null, target: null }] });
+  s.tasks.push(t, part, task({ id: "x" }));
+  assert.deepEqual(S.normalise(structuredClone(s)), s);
+  s.entries.push({ id: "e", kind: "task", ref: "t1", name: "Gym", area: "Health", start: at("08:00"), end: at("08:30") });
+  const copy = S.moveTask(s, DAY, t, "2026-12-29"); // moving it doesn't make it two steps, or lose its time
+  assert.deepEqual([steps().open.map((x) => (x.sub || x.t).id), steps().done, steps().ms], [[copy.id, "a"], 0, 30 * S.MIN]);
+  S.toggleTask(s, "2026-12-29", copy); assert.equal(steps().complete, false);
+  S.toggleSub(s, "2026-12-30", part, "a");
+  assert.deepEqual([steps().open.length, steps().done, steps().complete], [0, 2, true]);
+  const daily = task({ id: "r", repeat: [0, 1, 2, 3, 4, 5, 6], date: null, target: "g" }); s.tasks.push(daily);
+  S.toggleTask(s, DAY, daily);
+  assert.deepEqual([steps().repeats[0].times, steps().repeats[0].day, steps().done, steps().complete], [1, "2026-12-29", 2, false]);
+  S.dropTarget(s, "g");
+  assert.ok(!s.targets.length && s.tasks.length === 5 && s.tasks.every((x) => !x.target) && !part.subs[0].target);
+});
+
+test("a target that runs out of time asks once, and a new date is counted with its reason", () => {
+  const s = make(), t = { id: "g", title: "Race", area: "Health", date: DAY, time: "12:00", reached: null, moves: [] }; s.targets = [t];
+  assert.equal(S.dueTarget(s, at("11:59")), null); assert.equal(S.dueTarget(s, at("12:00")), t);
+  S.rescheduleTarget(t, "2026-12-29", "", "Didn't work", at("12:05"));
+  assert.equal(S.dueTarget(s, at("12:06")), null);
+  S.rescheduleTarget(t, "2027-01-20", "", "Didn't work", at("08:00", "2026-12-30"));
+  t.reached = at("09:00", "2027-01-19");
+  assert.equal(S.dueTarget(s, at("09:00", "2027-03-01")), null);
+  assert.deepEqual(S.normalise(structuredClone(s)), s);
+  const sum = (kind, key) => { const r = S.targetSummary(s, kind, key); return [r.done.length, r.moved, r.reasons]; };
+  assert.deepEqual(sum("day", DAY), [0, 1, [["Didn't work", 1]]]);
+  assert.deepEqual(sum("week", DAY), [0, 2, [["Didn't work", 2]]]);
+  assert.deepEqual(sum("month", "2027-01-01"), [1, 0, []]);
 });

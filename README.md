@@ -4,6 +4,7 @@ A phone-first web app for planning each day, staying in the present and seeing w
 
 - Daily and weekly tasks in four areas of life, with time targets. Subtasks are equal shares of a task and can have their own date and time.
 - Finished tasks leave the lists. Their time still counts, and they stay in the saved data and the Sheet.
+- Long-term targets with a countdown in days and hours. Tasks or single subtasks can be attached to them. When the time is up, Closer asks whether it's done or needs a new date, and why.
 - Pomodoro or straight timer, with an "Add to calendar" link for Google Calendar reminders.
 - Time distractions with your own labels. Verses and one small action help you come back.
 - A short "I'm stuck" conversation when something isn't getting done.
@@ -12,7 +13,7 @@ A phone-first web app for planning each day, staying in the present and seeing w
 ## Privacy
 What you enter stays in your browser. If you connect a Google Sheet (Settings, Connect a Sheet), it is also saved to that Sheet, in your own Google account, through a small script you add to it. The Sheet's address and key are kept only in your browser and in your Sheet. Never commit them here.
 
-The Sheet has three pages to read (tasks, time and days) and one data page that Closer uses. Edit things in Closer, not in the Sheet: the readable pages are rewritten on each save. A running timer stays on the device that started it.
+The Sheet has pages to read (tasks, targets, time, notes and days) and one data page that Closer uses. Edit things in Closer, not in the Sheet: the readable pages are rewritten on each save. A running timer stays on the device that started it.
 
 ## Run it
 It is plain HTML, CSS and JavaScript with no build step. `npm start` serves it locally and `npm test` runs the tests. To host it, turn on GitHub Pages for the main branch.

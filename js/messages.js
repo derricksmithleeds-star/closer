@@ -144,3 +144,13 @@ export const FINISHED = [
   ["Be glad about this.", "Let yourself be pleased. Work finished with a willing heart honours God."],
 ];
 export const SUB_DONE = ["Good. One step closer.", "That's a step finished. Keep going.", "Well done. On to the next part.", "Another piece done."];
+
+// Shown full screen when a long-term target is reached.
+export const REACHED = [
+  ["You got there.", "This was once just a date and a hope. You kept coming back to it until it was real. Thank God for it."],
+  ["Target reached.", "All those ordinary days added up to this. Take a moment to be grateful before you choose the next one."],
+  ["You stayed the course.", "There were easier things to do with your time, and you gave it to this. Be glad today."],
+  ["That was worth it.", "You looked forward and kept walking. God was with you on every day of it."],
+];
+
+export const MOVED_WHY = ["Not enough time", "Didn't work", "Something else came up", "Waiting on someone", "Got distracted"];

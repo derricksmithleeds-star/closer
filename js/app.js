@@ -1,6 +1,6 @@
 import * as S from "./store.js";
 import { VERSES, THEMES } from "./verses.js";
-import { ABOUTS, DISTRACTED, STUCK, GO_LABELS, REVIEW_REASONS, HELP_TEXT, RETURNED, FINISHED, SUB_DONE } from "./messages.js";
+import { ABOUTS, DISTRACTED, STUCK, GO_LABELS, REVIEW_REASONS, HELP_TEXT, RETURNED, FINISHED, SUB_DONE, REACHED, MOVED_WHY } from "./messages.js";
 import { exampleState } from "./example.js";
 import { createSync, sheetScript, cleanUrl, makeCode, readCode, SYNC_KEY } from "./sync.js";
 
@@ -35,7 +35,7 @@ addEventListener("storage", (e) => {
   if (e.key === S.KEY) { state = load(); if (!ui.sheet) render(); } });
 
 /* ---------- screen state ---------- */
-const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: -1, verse: 0, verseOpen: false, seenFrom: Date.now(), calm: null, focusTask: null, focusDay: null };
+const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: -1, verse: 0, verseOpen: false, seenFrom: Date.now(), calm: null, focusTask: null, focusDay: null, focusTarget: null, focusTab: null, alert: null };
 const commit = () => { save(); render(); };
 
 /* ---------- the person's own Google Sheet ---------- */
@@ -99,6 +99,7 @@ const chips = (act, options, value, label) => `<div class="chips" role="group" a
 const pickVerse = (theme, n) => VERSES[THEMES[theme][n % THEMES[theme].length]];
 const verseCard = (v) => `<figure class="verse"><blockquote>${/^[a-z]/.test(v.text) ? "…" : ""}${esc(v.text)}</blockquote><figcaption>${esc(v.ref)} <span>World English Bible</span></figcaption></figure>`;
 const taskBy = (id) => state.tasks.find((t) => t.id === id);
+const targetBy = (id) => (state.targets || []).find((t) => t.id === id);
 const labelBy = (id) => state.labels.find((l) => l.id === id);
 
 /* ---------- the running total of distractions ---------- */
@@ -206,7 +207,49 @@ function viewFocus() {
   let id = ui.focusTask;
   const running = a && (a.ref === id || !taskBy(id));
   if (id && !running && S.dayState(state, ui.focusDay || today(), id).done) id = ui.focusTask = null; // finished on another device
-  return id && (taskBy(id) || a?.ref === id) ? focusTask(taskBy(id), running ? a : null) : focusList();
+  if (id && (taskBy(id) || a?.ref === id)) return focusTask(taskBy(id), running ? a : null);
+  const goal = targetBy(ui.focusTarget);
+  return goal && !goal.reached ? focusTarget(goal) : focusList();
+}
+
+/* ---------- long-term targets ---------- */
+/** Days and hours to go. Only the last hour is shown in minutes. */
+function countdown(t) {
+  const ms = Math.max(0, S.targetAt(t) - now()), h = Math.floor(ms / (60 * MIN)), days = Math.floor(h / 24);
+  const parts = h ? [[days, days === 1 ? "day" : "days"], [h % 24, h % 24 === 1 ? "hour" : "hours"]] : [[Math.floor(ms / MIN), Math.floor(ms / MIN) === 1 ? "minute" : "minutes"]];
+  return { parts, words: parts.map((p) => p.join(" ")).join(" ") + " to go" };
+}
+const targetDate = (t) => `${fmt(t.date, { weekday: "short", day: "numeric", month: "short", year: t.date.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric" })}${t.time ? ` at ${t.time}` : ""}`;
+const stepsText = (r) => [r.done + r.open.length ? `${r.done} of ${plural(r.done + r.open.length, "step")} done` : "", r.repeats.length ? `${r.repeats.length} repeating` : ""].filter(Boolean).join(" · ") || "Nothing attached yet";
+function targetCards() {
+  const list = S.openTargets(state);
+  return `<section class="targets">${list.length ? `<ul class="focuslist">${list.map((t) => { const c = countdown(t); return `<li><button class="${areaClass(t.area)}" data-act="target" data-id="${esc(t.id)}" aria-label="${esc(t.title)}, ${c.words}">
+      <span><strong>${esc(t.title)}</strong><small>${stepsText(S.targetSteps(state, t.id, today()))}</small></span>
+      <em class="count">${c.parts.map(([n, u]) => `<span><b>${n}</b>${u}</span>`).join("")}</em></button></li>`; }).join("")}</ul>` : `<p class="soft">A goal or milestone you're working towards. It counts down here, and your tasks can be attached to it.</p>`}<div class="btns">${btn("target-edit", `${icon("plus")} Add a target`)}</div></section>`;
+}
+/** Fills every tab but Settings once a target's time is up, until it's answered. */
+function targetAlert(t) {
+  const r = S.targetSteps(state, t.id, today()), a = state.active;
+  return `<div class="full calm glad alert" role="alertdialog" aria-labelledby="alert-title"><p class="mini"><span>Your target was due ${targetDate(t)}</span>${a ? `<b data-live></b>` : ""}</p>
+    <div class="words"><p class="text">Time's up for</p><h1 id="alert-title" tabindex="-1">${esc(t.title)}</h1><p class="text">Have you done it?</p>${r.done + r.open.length ? `<p>${stepsText(r)}</p>` : ""}</div>
+    ${btn("target-reached", "Yes, it's done", "dark big", `data-id="${esc(t.id)}"`)}
+    ${btn("target-move", "No, reschedule it", "white big", `data-id="${esc(t.id)}"`)}</div>`;
+}
+const alertNow = () => (state.welcomed && !ui.calm && ui.view !== "settings" ? S.dueTarget(state, now()) : null);
+function focusTarget(t) {
+  const c = countdown(t), r = S.targetSteps(state, t.id, today()), all = r.done + r.open.length;
+  const row = ({ t: k, sub, day, times }) => `<li><button class="${areaClass(k.area)}" data-act="task" data-id="${esc(k.id)}" data-day="${day}"><span><strong>${esc(sub ? sub.title : k.title)}</strong><small>${[sub ? `Part of ${esc(k.title)}` : "", times === undefined ? fmt(sub?.date || day, { weekday: "short", day: "numeric", month: "short" }) : `${daysText(k.repeat)}, done ${plural(times, "time")}`].filter(Boolean).join(" · ")}</small></span></button></li>`;
+  return `<div class="focus one"><header class="top">${round("focus-list", "left", "Back to Focus")}<h1>${esc(t.title)}</h1>${btn("target-edit", `${icon("edit")} Edit`, "small", `data-id="${esc(t.id)}"`)}</header>
+    <div class="bigcount" role="timer" aria-label="${c.words}">${c.parts.map(([n, u]) => `<span><b>${n}</b>${u}</span>`).join("")}</div>
+    <p class="soft">to go until ${targetDate(t)}</p>
+    <div class="sums"><div class="first"><span>Steps done</span><b>${r.done} of ${all}</b></div><div><span>Time spent</span><b>${mins(r.ms + (state.active?.kind === "task" && taskBy(state.active.ref)?.target === t.id ? now() - state.active.start : 0))}</b></div></div>
+    ${all ? `<span class="bar"><i style="width:${(r.done / all) * 100}%"></i></span>` : ""}
+    ${r.open.length ? `<section><h2>Still to do</h2><ul class="focuslist">${r.open.map(row).join("")}</ul></section>` : ""}
+    ${r.repeats.length ? `<section><h2>Repeating</h2><ul class="focuslist">${r.repeats.map(row).join("")}</ul></section>` : ""}
+    ${all || r.repeats.length ? "" : `<p class="soft gap">Nothing is attached yet. Add the first step, or attach tasks you've already planned.</p>`}
+    <div class="btns">${btn("target-task", `${icon("plus")} New task`, "", `data-id="${esc(t.id)}"`)}${btn("target-attach", "Attach tasks", "", `data-id="${esc(t.id)}"`)}</div>
+    ${r.subs ? `<p class="fine">Time is counted for whole tasks, not for single subtasks.</p>` : ""}
+    <div class="dock"><div class="btns">${btn("target-ask", "I've reached it", "dark", `data-id="${esc(t.id)}"`)}</div></div></div>`;
 }
 
 /** The day's tasks, in the order the day needs them. Nothing is put forward before its time. */
@@ -218,21 +261,23 @@ function focusList() {
   const open = all.filter((x) => S.isOpen(x.d) || x.live), listed = [...new Map(all.map((x) => [x.t.id, x.used])).values()].reduce((m, x) => m + x, 0);
   const finished = planned.filter((t) => S.dayState(state, key, t.id).done).length;
   const groups = [
-    ["Running now", open.filter((x) => x.live)],
-    ["Due now", open.filter((x) => !x.live && x.start && S.atTime(key, x.start) <= n)],
-    ["Later today", open.filter((x) => !x.live && x.start && S.atTime(key, x.start) > n)],
-    ["Any time", open.filter((x) => !x.live && !x.start)],
+    ["In time order", open.filter((x) => x.start)],
+    ["Any time", open.filter((x) => !x.start)],
     ["Moved or let go", all.filter((x) => !open.includes(x) && x.used)],
   ].filter(([, l]) => l.length);
-  const row = ({ t, d, used, day, sub }) => `<li><button class="${areaClass(t.area)} ${S.isOpen(d) ? "" : "over"}" data-act="focus-task" data-id="${esc(t.id)}" data-day="${day}">
-      <span><strong>${esc(sub ? sub.title : t.title)}</strong><small>${sub ? [sub.start, partOf({ t, day })].filter(Boolean).join(" · ") : [t.start ? `${t.start} to ${S.clock(S.atTime(key, t.start) + t.mins * MIN)}` : "", `${mins(t.mins * MIN)} planned`, d.moved ? "moved" : d.letGo ? "let go" : ""].filter(Boolean).join(" · ")}</small></span>
+  const goals = S.openTargets(state).length, tab = ui.focusTab || (goals ? "targets" : "today");
+  const when = (x) => (x.live ? "Running now" : S.isOpen(x.d) && x.start && S.atTime(key, x.start) <= n ? "Due now" : "");
+  const row = ({ t, d, used, day, sub, ...x }) => `<li><button class="${areaClass(t.area)} ${S.isOpen(d) ? "" : "over"}" data-act="focus-task" data-id="${esc(t.id)}" data-day="${day}">
+      <span><strong>${esc(sub ? sub.title : t.title)}</strong><small>${sub ? [when({ d, ...x }), sub.start, partOf({ t, day })].filter(Boolean).join(" · ") : [when({ d, ...x }), t.start ? `${t.start} to ${S.clock(S.atTime(key, t.start) + t.mins * MIN)}` : "", `${mins(t.mins * MIN)} planned`, d.moved ? "moved" : d.letGo ? "let go" : ""].filter(Boolean).join(" · ")}</small></span>
       <b data-spent="${esc(t.id)}">${counter(used)}</b></button></li>`;
   return `<div class="focus"><header class="top"><h1>Time on tasks <span>today</span></h1></header>
     <p class="daytotal" data-day-total>${counter(r.good)}</p>
     ${finished || r.good - listed >= 1000 ? `<p class="soft">${finished ? `${plural(finished, "task")} finished today. ` : ""}${r.good - listed >= 1000 ? `The total includes ${exact(r.good - listed)} on tasks no longer in the list.` : ""}</p>` : ""}
+    <div class="seg tabs" role="group" aria-label="Show">${[["today", "Tasks today", open.length], ["targets", "Targets", goals]].map(([v, l, c]) => `<button data-act="focus-tab" data-v="${v}" aria-pressed="${v === tab}">${l} <b>${c}</b></button>`).join("")}</div>
+    ${tab === "targets" ? targetCards() : `
     ${groups.map(([name, l]) => `<section><h2>${name}</h2><ul class="focuslist">${l.map(row).join("")}</ul></section>`).join("")}
     ${all.length || finished ? "" : `<div class="empty"><h2>Nothing planned today</h2><p>Add a task and it'll be listed here, ready to time.</p>${btn("new", "Add a task", "dark")}</div>`}
-    ${finished && !open.length ? `<div class="empty"><h2>All finished</h2><p>Everything on today's list is done.</p>${btn("new", "Add a task")}</div>` : ""}</div>`;
+    ${finished && !open.length ? `<div class="empty"><h2>All finished</h2><p>Everything on today's list is done.</p>${btn("new", "Add a task")}</div>` : ""}`}</div>`;
 }
 
 /** Week and month only appear when the task is planned for more than one day in them. */
@@ -245,13 +290,14 @@ function focusTask(t, a) {
   return `<div class="focus one"><header class="top">${round("focus-list", "left", "Back to today's tasks")}<h1>${esc(t?.title || a.name)}</h1>${t ? btn("edit", `${icon("edit")} Edit`, "small", `data-id="${esc(t.id)}" data-day="${day}"`) : ""}</header>
     <div class="stage">${digitsHtml(shown)}<p class="stage-note">${mode === "pomo" ? `left of round ${state.pomo.round}` : mode === "five" ? "left of your five minutes" : "this session"}</p></div>
     ${t ? `<div class="sums">${taskTotals(t, today()).map(([label, ms, k], i) => `<div class="${i ? "" : "first"}"><span>${label}</span><b data-total="${k}">${counter(ms)}</b></div>`).join("")}</div>
-    <p class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${mins(t.mins * MIN)} planned</span>${t.start ? `<span>${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}</span>` : ""}</p>
+    <p class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${mins(t.mins * MIN)} planned</span>${t.start ? `<span>${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}</span>` : ""}${partOfTarget(t)}</p>
     ${t.subs.length ? `<div class="card">${subsList(t, day, d)}</div>` : ""}` : ""}
     <div class="dock">${a ? `<div class="btns">${btn("pause", `${icon("pause")} Pause`)}${btn("end", "End", "dark")}</div>`
       : `${seg("mode", [["pomo", "Pomodoro"], ["straight", "Timer"]], mode, "Timer type")}<div class="btns">${btn("start", `${icon("play")} Start`, "dark", `data-id="${esc(t.id)}" data-day="${day}"`)}${btn("end", "End")}</div>`}</div>
   </div>`;
 }
-const subsList = (t, day, d) => `<h2>Subtasks <span>${Math.round(100 / t.subs.length)}% each</span></h2><ul class="subs">${t.subs.map((x) => `<li><button data-act="sub" data-id="${esc(t.id)}" data-sub="${esc(x.id)}" data-day="${day}" aria-pressed="${!!d.subs?.includes(x.id)}"><i>${icon("check")}</i><span>${esc(x.title)}${x.date || x.start ? `<small>${[x.date && (x.date === today() ? "Today" : fmt(x.date, { weekday: "short", day: "numeric", month: "short" })), x.start].filter(Boolean).join(", ")}</small>` : ""}</span></button></li>`).join("")}</ul>`;
+const partOfTarget = (t) => { const g = targetBy(t.target); return g && !g.reached ? `<span>Towards ${esc(g.title)}</span>` : ""; };
+const subsList = (t, day, d) => `<h2>Subtasks <span>${Math.round(100 / t.subs.length)}% each</span></h2><ul class="subs">${t.subs.map((x) => `<li><button data-act="sub" data-id="${esc(t.id)}" data-sub="${esc(x.id)}" data-day="${day}" aria-pressed="${!!d.subs?.includes(x.id)}"><i>${icon("check")}</i><span>${esc(x.title)}${x.date || x.start || (targetBy(x.target) && !targetBy(x.target).reached) ? `<small>${[targetBy(x.target) && !targetBy(x.target).reached && `Towards ${esc(targetBy(x.target).title)}`, x.date && (x.date === today() ? "Today" : fmt(x.date, { weekday: "short", day: "numeric", month: "short" })), x.start].filter(Boolean).join(", ")}</small>` : ""}</span></button></li>`).join("")}</ul>`;
 
 /* ---------- distracted ---------- */
 function viewDistracted(a) {
@@ -272,6 +318,10 @@ function viewDistracted(a) {
 
 /** After "I'm back": a few words on their own, which fade by themselves or close at a tap. */
 function calmScreen(c) {
+  if (c.goal) return `<div class="full calm glad ${ui.fade ? "fade" : ""} ${now() >= c.until ? "gone" : ""}"><p class="mini"><span>${esc(c.title)}</span></p>
+    <div class="words" role="status"><h1>${REACHED[c.n % REACHED.length][0]}</h1><p class="text">${REACHED[c.n % REACHED.length][1]}</p></div>
+    ${btn("target-undo", "Not there yet? Put it back", "quiet")}
+    ${btn("calm-close", "Close", "dark big")}</div>`;
   if (c.done) return `<div class="full calm glad ${ui.fade ? "fade" : ""} ${now() >= c.until ? "gone" : ""}"><p class="mini"><span>${esc(c.title)} is finished${c.ms ? `. ${exact(c.ms)} today` : ""}</span></p>
     <div class="words" role="status"><h1>${FINISHED[c.n % FINISHED.length][0]}</h1><p class="text">${FINISHED[c.n % FINISHED.length][1]}</p></div>
     ${btn("not-done", "Not finished? Put it back", "quiet")}
@@ -288,7 +338,13 @@ function endCalm() {
   const c = ui.calm;
   if (!c) return;
   ui.calm = null;
-  if (c.done) return go(ui.view);
+  if (c.goal) { go(ui.view); return greet(); }
+  if (c.done) {
+    const goal = ui.focusTarget;
+    go(ui.view);
+    if (goal && ui.view === "focus" && !ui.focusTask) { ui.focusTarget = goal; render(); }
+    return askReached(c.id);
+  }
   go("today");
   if (canResume(c.resume)) openSheet("back", { label: c.label, ref: c.ref, ms: c.ms, resume: c.resume }); // a paused task is waiting
 }
@@ -330,9 +386,17 @@ function viewProgress() {
         <table class="shares"><thead class="sr"><tr><th>What</th><th>Time</th><th>Share</th></tr></thead><tbody>${rows.filter((x, i) => i < 4 || x[2] > 0).map(([n, c, ms]) => `<tr><th scope="row"><i class="dot ${c}"></i>${esc(n)}</th><td>${c === "a-lost" ? exact(ms) : mins(ms)}</td><td><b>${pct(ms, r.total)}</b></td></tr>`).join("")}</tbody></table></section>
       ${kind === "day" ? "" : columns(days, noun) + doneChart(days, r)}
       ${planChart(r)}
+      ${targetChart(kind, key, noun)}
       <section class="card"><h2>Times you came back <span>this ${noun}</span></h2>${kind === "day" ? `<p class="hero">${r.back}</p><p class="soft">${r.back ? "Each one is a distraction you noticed and left." : "Tap I'm back after a distraction and it counts here."}</p>` : simpleBars(days, "back", "came back", r.back)}</section>
     </div>` : `<div class="empty"><p>There's nothing recorded for this ${noun}.</p></div>`}
     ${kind === "day" ? dayLog(key) : ""}</div>`;
+}
+function targetChart(kind, key, noun) {
+  if (!state.targets?.length) return "";
+  const r = S.targetSummary(state, kind, key), top = r.reasons[0]?.[1];
+  return `<section class="card"><h2>Targets <span>this ${noun}</span></h2><div class="sums"><div><span>Completed</span><b>${r.done.length}</b></div><div><span>Rescheduled</span><b>${r.moved}</b></div></div>
+    ${r.done.length ? `<p class="soft">Completed: ${r.done.map((t) => esc(t.title)).join(", ")}</p>` : ""}
+    ${r.moved ? `<h3>Why they were rescheduled</h3><ul class="reasons">${r.reasons.map(([w, n]) => `<li><span>${esc(w)}</span><b>${n}</b><i style="width:${(n / top) * 100}%"></i></li>`).join("")}</ul>` : ""}</section>`;
 }
 const axis = (days) => `<div class="axis" aria-hidden="true">${days.map((d, i) => `<span>${days.length < 8 ? fmt(d.key, { weekday: "narrow" }) : [0, 7, 14, 21, 28].includes(i) ? i + 1 : ""}</span>`).join("")}</div>`;
 const longDay = (k) => fmt(k, { weekday: "short", day: "numeric", month: "short" });
@@ -381,7 +445,43 @@ function viewSettings() {
 }
 
 /* ---------- sheets ---------- */
+const targetSelect = (id, value, label, none) => {
+  const list = S.openTargets(state), own = targetBy(value);
+  if (own?.reached) list.push(own); // still attached to one that's already reached
+  return list.length ? `<label>${label}<select id="${id}"><option value="">${none}</option>${list.map((t) => `<option value="${esc(t.id)}" ${t.id === value ? "selected" : ""}>${esc(t.title)}</option>`).join("")}</select></label>` : "";
+};
 const SHEETS = {
+  target: ({ id, draft: t, error }) => `<h1 id="sheet-title" tabindex="-1">${id ? "Edit target" : "Add a target"}</h1>
+    <label>What are you working towards?<input id="g-title" maxlength="80" value="${esc(t.title)}" placeholder="A goal, a milestone" autocomplete="off"></label>
+    <div class="field"><span>Area of life</span>${chips("t-area", AREAS.map((a) => [a, a]), t.area, "Area of life")}</div>
+    <div class="pair"><label>Ready by<input type="date" id="g-date" value="${t.date}"></label><label>Time <small>optional</small><input type="time" id="g-time" value="${t.time}"></label></div>
+    <p class="soft">Without a time, it counts down to the end of that day.</p>
+    ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+    <div class="btns">${btn("target-save", id ? "Save changes" : "Add target", "dark")}</div>
+    ${id ? `<div class="btns">${btn("target-delete", "Delete target", "quiet")}</div>` : ""}`,
+
+  move: ({ id, why, other, date, time, error }) => `<h1 id="sheet-title" tabindex="-1">Reschedule <span>${esc(targetBy(id)?.title)}</span></h1>
+    <div class="field"><span>What happened?</span>${chips("move-why", [...MOVED_WHY.map((w) => [w, w]), ["other", "Other"]], why, "What happened")}</div>
+    ${why === "other" ? `<label>In your own words<input id="m-other" maxlength="80" value="${esc(other)}" autocomplete="off"></label>` : ""}
+    <div class="pair"><label>New date<input type="date" id="m-date" value="${date}"></label><label>Time <small>optional</small><input type="time" id="m-time" value="${time}"></label></div>
+    ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+    <div class="btns">${btn("move-save", "Set the new date", "dark")}</div>
+    <div class="btns">${btn("target-delete", "Delete this target instead", "quiet")}</div>`,
+
+  attach: ({ id }) => {
+    const key = today(), line = (t, x) => { const other = x.target && x.target !== id && targetBy(x.target); return `<li><button data-act="attach" data-id="${esc(t.id)}" ${x === t ? "" : `data-sub="${esc(x.id)}"`} aria-pressed="${x.target === id}"><i>${icon("check")}</i><span>${esc(x.title)}<small>${[x === t ? (t.repeat ? daysText(t.repeat) : fmt(t.date, { weekday: "short", day: "numeric", month: "short" })) : "", other ? `Now attached to ${esc(other.title)}` : ""].filter(Boolean).join(" · ")}</small></span></button></li>`; };
+    const list = state.tasks.filter((t) => (t.repeat ? !(t.until && t.until <= key) : S.isOpen(S.dayState(state, t.date, t.id)) && !S.dayState(state, t.date, t.id).removed));
+    return `<h1 id="sheet-title" tabindex="-1">Attach tasks <span>to ${esc(targetBy(id)?.title)}</span></h1><p>Attach a whole task, or only the subtasks that count.</p>
+      ${list.length ? list.map((t) => `<ul class="subs attach">${line(t, t)}${t.target === id ? "" : t.subs.filter((x) => !S.dayState(state, t.date, t.id).subs?.includes(x.id)).map((x) => line(t, x)).join("")}</ul>`).join("") : `<p class="soft">You have no unfinished tasks to attach.</p>`}
+      <div class="btns">${btn("close", "Done", "dark")}</div>`;
+  },
+
+  reached: ({ id, all }) => {
+    const t = targetBy(id), n = S.targetSteps(state, id, today()).open.length;
+    return `<h1 id="sheet-title" tabindex="-1">${all ? `Every step is done. <span>Have you reached it?</span>` : `Are you sure <span>you've reached it?</span>`}</h1><p><b>${esc(t.title)}</b></p>${n ? `<p>${plural(n, "step")} ${n === 1 ? "is" : "are"} still to do. ${n === 1 ? "It stays" : "They stay"} on your list.</p>` : ""}
+      <div class="btns up">${btn("target-reached", "Yes, I've reached it", "dark big", `data-id="${esc(id)}"`)}${btn("close", "Not yet", "big")}</div>`;
+  },
+
   welcome: () => `<h1 id="sheet-title" tabindex="-1">Closer <span>to God, and to the life in front of you</span></h1>
     <p>Plan each day, time what you do, and be honest about what pulls you away. First, when are you usually awake?</p>
     <div class="pair"><label>From<input type="time" id="w-from" value="${state.settings.wakeStart}"></label><label>To<input type="time" id="w-to" value="${state.settings.wakeEnd}"></label></div>
@@ -410,7 +510,7 @@ const SHEETS = {
   task: ({ id, day }) => {
     const t = taskBy(id), d = S.dayState(state, day, id), used = S.trackedIn(state, t, "day", day, now()), live = state.active?.kind === "task" && state.active.ref === id;
     return `<h1 id="sheet-title" tabindex="-1">${esc(t.title)}</h1>
-      <div class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${t.start ? `${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}` : "Any time"}</span><span>${mins(used)} of ${mins(t.mins * MIN)}</span><span>${t.repeat ? daysText(t.repeat) : fmt(day, { weekday: "long", day: "numeric", month: "short" })}</span></div>
+      <div class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${t.start ? `${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}` : "Any time"}</span><span>${mins(used)} of ${mins(t.mins * MIN)}</span><span>${t.repeat ? daysText(t.repeat) : fmt(day, { weekday: "long", day: "numeric", month: "short" })}</span>${partOfTarget(t)}</div>
       ${t.subs.length ? subsList(t, day, d) : ""}
       <div class="btns">${d.done ? "" : btn("ask-done", "It's finished", "", `data-id="${esc(id)}" data-day="${day}"`)}${!d.done && (day === today() || S.subsDue(state, today()).some((x) => x.t === t)) ? (live ? btn("goto", "Open timer", "dark", 'data-v="focus"') : btn("start", `${icon("play")} Start`, "dark", `data-id="${esc(id)}" data-day="${day}"`)) : ""}</div>
       <div class="btns">${btn("edit", `${icon("edit")} Edit`, "", `data-id="${esc(id)}" data-day="${day}"`)}${S.isOpen(d) ? btn("stuck", "I'm stuck", "", `data-id="${esc(id)}" data-day="${day}"`) : ""}</div>
@@ -424,10 +524,11 @@ const SHEETS = {
     <div class="pair"><label>Start time <small>optional</small><input type="time" id="e-start" value="${t.start}"></label><label>Minutes needed<input type="number" inputmode="numeric" min="1" max="960" id="e-mins" value="${esc(t.mins)}"></label></div>
     <div class="field"><span>When</span>${seg("e-repeat", [["once", "Just this day"], ["weekly", "Repeats"]], t.repeat ? "weekly" : "once", "When")}
       ${t.repeat ? `<div class="days" role="group" aria-label="Days it repeats">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button data-act="e-day" data-v="${d}" aria-pressed="${t.repeat.includes(d)}" aria-label="${S.DAY_NAMES[d]}">${S.DAY_NAMES[d].slice(0, 2)}</button>`).join("")}</div>` : `<label><input type="date" id="e-date" aria-label="Date" value="${t.date || ui.sheet.day}"></label>`}${id && t.repeat ? "<small>Changes apply to every day it repeats.</small>" : ""}</div>
+    ${targetSelect("e-target", t.target, "Part of a target", "None")}
     <div class="field"><span>Subtasks ${t.subs.length ? `<small>${Math.round(100 / t.subs.length)}% each</small>` : "<small>optional</small>"}</span>
       ${t.subs.map((x, i) => `<div class="subedit"><input id="e-sub-${i}" data-subi="${i}" maxlength="80" value="${esc(x.title)}" aria-label="Subtask ${i + 1}">${round("e-unsub", "close", `Remove subtask ${i + 1}`, `data-v="${i}"`)}</div>
-        ${x.own || x.date || x.start ? `<div class="pair subwhen">${t.repeat ? "" : `<label>Date<input type="date" id="e-subdate-${i}" value="${x.date || ""}"></label>`}<label>Time<input type="time" id="e-substart-${i}" value="${x.start || ""}"></label></div>` : `<button class="btn quiet subset" data-act="e-own" data-v="${i}">${t.repeat ? "Set its own time" : "Set its own date and time"}</button>`}`).join("")}
-      ${t.subs.length ? `<small>Leave a date or time empty and the subtask follows the main task.</small>` : ""}
+        ${x.own || x.date || x.start || x.target ? `<div class="pair subwhen">${t.repeat ? "" : `<label>Date<input type="date" id="e-subdate-${i}" value="${x.date || ""}"></label>`}<label>Time<input type="time" id="e-substart-${i}" value="${x.start || ""}"></label>${targetSelect(`e-subtarget-${i}`, x.target, "Target", "Same as the task")}</div>` : `<button class="btn quiet subset" data-act="e-own" data-v="${i}">Set its own ${[t.repeat ? "" : "date", "time", S.openTargets(state).length ? "target" : ""].filter(Boolean).join(", ").replace(/, (?=\w+$)/, " and ")}</button>`}`).join("")}
+      ${t.subs.length ? `<small>Anything you leave empty follows the main task.</small>` : ""}
       ${btn("e-sub", "Add a subtask", "small")}</div>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
     <div class="btns">${btn("e-save", id ? "Save changes" : "Add task", "dark")}</div>
@@ -522,7 +623,7 @@ function drawSheet(focus) {
 }
 function closeSheet() { ui.sheet = null; if (sheetEl.open) sheetEl.close(); }
 sheetEl.addEventListener("cancel", (e) => { e.preventDefault(); if (!["welcome", "left"].includes(ui.sheet?.name)) ACTIONS.close(); });
-sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "label", "log", "notes"].includes(ui.sheet?.name)) ACTIONS.close(); });
+sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "target", "move", "label", "log", "notes"].includes(ui.sheet?.name)) ACTIONS.close(); });
 
 /* ---------- toast and sound ---------- */
 let toastTimer, undo = null;
@@ -554,10 +655,11 @@ function chime() {
 const VIEWS = { today: viewToday, focus: viewFocus, progress: viewProgress, settings: viewSettings };
 const NAV = [["today", "Today"], ["focus", "Focus"], ["distracted", "Distracted"], ["progress", "Progress"], ["settings", "Settings"]];
 function render() {
-  const away = ui.view === "focus" && state.active?.kind === "label";
-  document.body.classList.toggle("night", away || (!!ui.calm && !ui.calm.done));
+  const due = alertNow(), away = !due && ui.view === "focus" && state.active?.kind === "label";
+  ui.alert = due?.id || null;
+  document.body.classList.toggle("night", away || (!!ui.calm && !ui.calm.done && !ui.calm.goal));
   document.body.classList.toggle("verse-on", (away && ui.verseOpen) || !!ui.calm);
-  $("#view").innerHTML = ui.calm ? calmScreen(ui.calm) : VIEWS[ui.view]();
+  $("#view").innerHTML = ui.calm ? calmScreen(ui.calm) : due ? targetAlert(due) : VIEWS[ui.view]();
   $("#nav").innerHTML = NAV.map(([v, t]) => `<button data-act="${v === "distracted" ? "distracted" : "goto"}" data-v="${v}" ${v === "distracted" ? (away ? 'aria-current="page"' : "") : v === ui.view && !away ? 'aria-current="page"' : ""}>${icon(v)}<span>${t}</span></button>`).join("");
   drawClock();
   if (ui.sheet?.name === "task") drawSheet();
@@ -565,7 +667,7 @@ function render() {
 function showVerse() { ui.verseOpen = ui.fade = true; render(); ui.fade = false; $(".words").focus({ preventScroll: true }); }
 function go(view) {
   closeSheet(); ui.calm = null;
-  ui.focusDay = null;
+  ui.focusDay = ui.focusTarget = null;
   ui.focusTask = view === "focus" && state.active?.kind === "task" ? state.active.ref : null;
   ui.view = view; render(); scrollTo(0, 0); }
 function drawClock() {
@@ -596,6 +698,8 @@ function tick() {
   if (ui.sheet?.name === "left") return;
   const n = now(), a = state.active;
   if (ui.calm && n >= ui.calm.until) n >= ui.calm.until + CALM_FADE ? endCalm() : $(".calm")?.classList.add("gone");
+  const due = !ui.sheet && alertNow();
+  if (due && due.id !== ui.alert) { chime(); render(); scrollTo(0, 0); }
   if (a) {
     const seen = a.seen || a.start;
     let event = null, e;
@@ -612,7 +716,7 @@ function tick() {
       if (k > ui.nudge && !ui.sheet) { // a verse never lands on top of a note being written
         ui.nudge = k;
         if (k) chime();
-        if (ui.view === "focus") showVerse();
+        if (ui.view === "focus" && !ui.alert) showVerse();
       }
     }
     if (n - lastSave > 15000) { lastSave = n; store(); }
@@ -623,7 +727,7 @@ function tick() {
     lastMinute = minute;
     if (ui.knownToday !== today()) { if (ui.day === ui.knownToday) ui.day = today(); if (ui.rangeKey === ui.knownToday) ui.rangeKey = today(); ui.knownToday = today(); }
     if (minute % 2 === 0 && document.visibilityState === "visible") sync.now(); // pick up changes from other devices
-    if (!ui.sheet && !isTyping() && (ui.view === "today" || ui.view === "progress" || (ui.view === "focus" && !state.active))) keepPlace(render);
+    if (!ui.sheet && !isTyping() && (ui.view === "today" || ui.view === "progress" || (ui.view === "focus" && (!state.active || (state.active.kind === "task" && !ui.focusTask))))) keepPlace(render);
   }
 }
 /** Redraws without losing the keyboard focus or an opened table. */
@@ -639,7 +743,8 @@ function greet() {
   if (ui.sheet || ui.calm) return;
   if (!state.welcomed) return openSheet("welcome");
   tick();
-  if (ui.sheet || state.active) return;
+  if (ui.sheet || alertNow()) return; // a target that's due comes before anything else
+  if (state.active) return;
   const y = S.addDays(today(), -1);
   if (!state.reviewed[y]) {
     const ids = S.tasksOn(state, y).filter((t) => S.isOpen(S.dayState(state, y, t.id))).map((t) => t.id);
@@ -658,12 +763,13 @@ function readDraft() {
   const t = ui.sheet.draft;
   Object.assign(t, { title: val("e-title"), start: val("e-start"), mins: val("e-mins") });
   if ($("#e-date")) t.date = val("e-date");
-  sheetEl.querySelectorAll("[data-subi]").forEach((i) => { const x = t.subs[i.dataset.subi], n = i.dataset.subi; x.title = i.value.trim(); if ($(`#e-substart-${n}`)) x.start = val(`e-substart-${n}`); if ($(`#e-subdate-${n}`)) x.date = val(`e-subdate-${n}`); });
+  if ($("#e-target")) t.target = val("e-target") || null;
+  sheetEl.querySelectorAll("[data-subi]").forEach((i) => { const x = t.subs[i.dataset.subi], n = i.dataset.subi; x.title = i.value.trim(); if ($(`#e-substart-${n}`)) x.start = val(`e-substart-${n}`); if ($(`#e-subdate-${n}`)) x.date = val(`e-subdate-${n}`); if ($(`#e-subtarget-${n}`)) x.target = val(`e-subtarget-${n}`) || null; });
   return t;
 }
-function edit(id, day, addSub) {
+function edit(id, day, addSub, target = null) {
   const t = id && taskBy(id);
-  const draft = t ? structuredClone(t) : { title: "", area: "Jesus", start: "", mins: 30, repeat: null, date: day, subs: [] };
+  const draft = t ? structuredClone(t) : { title: "", area: targetBy(target)?.area || "Jesus", start: "", mins: 30, repeat: null, date: day, target, subs: [] };
   if (addSub) while (draft.subs.length < 3) draft.subs.push({ id: S.uid(), title: "" });
   openSheet("editor", { id, day, draft });
   $(addSub ? "#e-sub-0" : t ? "#sheet-title" : "#e-title")?.focus();
@@ -684,6 +790,13 @@ function startLabel(l) {
   save(); go("focus");
 }
 const subsLeft = (t, day) => t.subs.filter((x) => !S.dayState(state, day, t.id).subs?.includes(x.id));
+/** Once the last attached step is done, asks whether the target itself is reached. It's never assumed. */
+function askReached(taskId) {
+  const t = taskBy(taskId), goal = t && [t, ...t.subs].map((x) => targetBy(x.target)).find((g) => g && !g.reached && S.targetSteps(state, g.id, today()).complete);
+  if (goal) openSheet("reached", { id: goal.id, all: true });
+}
+const readMove = () => Object.assign(ui.sheet, { other: $("#m-other") ? val("m-other") : ui.sheet.other, date: val("m-date"), time: val("m-time") });
+const readTarget = () => Object.assign(ui.sheet.draft, { title: val("g-title"), date: val("g-date"), time: val("g-time") });
 function askDone(id, day, sub) { openSheet("sure", { id, day, sub, from: ui.sheet?.name === "task" ? { ...ui.sheet } : null }); }
 /** Finishes a task: it leaves the lists, its time stays, and a few words of support fill the screen. */
 function finish(t, day) {
@@ -731,6 +844,7 @@ const ACTIONS = {
     if (left.some((x) => x.id === sub)) S.toggleSub(state, day, t, sub);
     closeSheet(); commit(); toast(SUB_DONE[left.length % SUB_DONE.length]);
     if (from) openSheet(from.name, from);
+    else askReached(id);
   },
   "not-done": () => { const c = ui.calm; S.setDay(state, c.day, c.id, { done: false, subs: c.subs }); save(); endCalm(); toast("It's back on your list."); },
   sub: (d) => {
@@ -750,7 +864,7 @@ const ACTIONS = {
     const t = readDraft(), { id, day } = ui.sheet, m = Math.round(+t.mins);
     const error = !t.title ? "Give the task a name." : !(m >= 1 && m <= 960) ? "Enter how many minutes it needs, from 1 to 960." : t.repeat && !t.repeat.length ? "Choose at least one day." : !t.repeat && !t.date ? "Choose a date." : "";
     if (error) { ui.sheet.error = error; drawSheet(); $(".error").scrollIntoView({ block: "center" }); return; }
-    const clean = { title: t.title, area: t.area, start: t.start, mins: m, repeat: t.repeat, date: t.repeat ? null : t.date, subs: t.subs.filter((x) => x.title).map((x) => ({ id: x.id, title: x.title, start: x.start || "", date: !t.repeat && x.date && x.date !== t.date ? x.date : null })) };
+    const clean = { title: t.title, area: t.area, start: t.start, mins: m, repeat: t.repeat, date: t.repeat ? null : t.date, target: t.target || null, subs: t.subs.filter((x) => x.title).map((x) => ({ id: x.id, title: x.title, target: x.target && x.target !== t.target ? x.target : null, start: x.start || "", date: !t.repeat && x.date && x.date !== t.date ? x.date : null })) };
     const saved = id ? S.editTask(state, id, day, clean) : null;
     if (!id) state.tasks.push({ id: S.uid(), ...clean, from: clean.repeat ? day : clean.date, until: null });
     if (!t.repeat && ui.view === "today") ui.day = t.date;
@@ -770,7 +884,47 @@ const ACTIONS = {
 
   mode: (d) => { state.settings.mode = d.v; commit(); },
   "focus-task": (d) => { ui.focusTask = d.id; ui.focusDay = d.day; render(); scrollTo(0, 0); },
-  "focus-list": () => { ui.focusTask = null; render(); scrollTo(0, 0); },
+  "focus-tab": (d) => { ui.focusTab = d.v; render(); },
+  target: (d) => { ui.focusTask = null; ui.focusTarget = d.id; render(); scrollTo(0, 0); },
+  "target-edit": (d) => { const t = targetBy(d.id); openSheet("target", { id: t?.id, draft: t ? { ...t } : { title: "", area: "Jesus", date: "", time: "" } }); if (!t) $("#g-title").focus(); },
+  "t-area": (d) => { readTarget().area = d.v; drawSheet(); },
+  "target-save": () => {
+    const t = readTarget(), id = ui.sheet.id, old = targetBy(id), moved = !old || old.date !== t.date || old.time !== t.time;
+    const error = !t.title ? "Give the target a name." : !t.date ? "Choose the date you want it ready by." : moved && S.targetAt(t) <= now() ? "Choose a date and time that's still to come." : "";
+    if (error) { ui.sheet.error = error; drawSheet(); $(".error").scrollIntoView({ block: "center" }); return; }
+    const { title, area, date, time } = t;
+    if (old) Object.assign(old, { title, area, date, time });
+    else { state.targets ??= []; state.targets.push({ id: S.uid(), title, area, date, time, reached: null, moves: [] }); ui.focusTarget = state.targets.at(-1).id; }
+    closeSheet(); commit(); if (!old) scrollTo(0, 0); toast(old ? "Changes saved." : "Target added.");
+  },
+  "target-move": (d) => openSheet("move", { id: d.id, why: null, other: "", date: "", time: "" }),
+  "move-why": (d) => { readMove().why = d.v; ui.sheet.error = ""; drawSheet(); if (d.v === "other") $("#m-other").focus(); },
+  "move-save": () => {
+    const { id, why, other, date, time } = readMove(), t = targetBy(id), reason = why === "other" ? other : why;
+    const error = !reason ? (why ? "Say what happened, in a few words." : "Choose what happened.") : !date ? "Choose a new date." : S.targetAt({ date, time }) <= now() ? "Choose a date and time that's still to come." : "";
+    if (error) { ui.sheet.error = error; drawSheet(); $(".error").scrollIntoView({ block: "center" }); return; }
+    S.rescheduleTarget(t, date, time, reason, now());
+    closeSheet(); commit(); toast(`New date set: ${targetDate(t)}. Keep going.`); greet();
+  },
+  "target-delete": () => { const say = undoable("Target deleted. Its tasks are kept."); S.dropTarget(state, ui.sheet.id); ui.focusTarget = null; closeSheet(); commit(); say(); },
+  "target-task": (d) => edit(null, today(), false, d.id),
+  "target-attach": (d) => openSheet("attach", { id: d.id }),
+  attach: (d) => {
+    const t = taskBy(d.id), x = d.sub ? t.subs.find((y) => y.id === d.sub) : t, id = ui.sheet.id;
+    x.target = x.target === id ? null : id;
+    if (x === t && t.target === id) for (const y of t.subs) if (y.target === id) y.target = null; // the whole task covers them
+    commit(); drawSheet();
+  },
+  "target-ask": (d) => openSheet("reached", { id: d.id }),
+  "target-reached": (d) => {
+    const t = targetBy(d.id);
+    t.reached = now(); ui.focusTarget = null;
+    ui.calm = { goal: t.id, n: state.targets.filter((x) => x.reached).length - 1, until: now() + CALM, title: t.title };
+    $("#toast").classList.remove("on");
+    closeSheet(); ui.fade = true; commit(); ui.fade = false; $(".calm .btn.big").focus({ preventScroll: true });
+  },
+  "target-undo": () => { const t = targetBy(ui.calm.goal); if (t) t.reached = null; save(); endCalm(); toast("It's back on your targets."); },
+  "focus-list": () => { if (!ui.focusTask) ui.focusTarget = null; ui.focusTask = null; render(); scrollTo(0, 0); },
   start: (d) => begin(d.id, d.day, d.mode),
   pause: () => { ui.resume = S.pauseTask(state, now()); commit(); openSheet("pause"); },
   end: () => {
@@ -782,7 +936,7 @@ const ACTIONS = {
   "end-break": () => { S.closeActive(state, now()); save(); go("today"); },
   resume: (d) => { const r = state.active?.resume; begin(d.id || r.ref, d.day || r.day, d.mode || r.mode); },
 
-  distracted: () => (state.active?.kind === "label" ? go("focus") : openSheet("distracted")),
+  distracted: () => (alertNow() ? toast("Answer this one first.") : state.active?.kind === "label" ? go("focus") : openSheet("distracted")),
   "label-start": (d) => startLabel(labelBy(d.id)),
   "label-new": () => { openSheet("label", { text: "", about: null, then: true }); $("#l-name").focus(); },
   "label-edit": (d) => { const l = d.id && labelBy(d.id); openSheet("label", l ? { id: l.id, text: l.name, about: l.about } : { text: "", about: null }); },

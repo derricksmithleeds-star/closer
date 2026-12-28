@@ -13,6 +13,8 @@ export function exampleState(now = Date.now()) {
   add("learn", "Learn something useful", "Productivity", "14:00", 45, [2, 4]);
   add("call", "Ring a friend or family", "Relationships", "18:30", 30, [0, 2, 4, 6]);
   add("walk", "Walk without my phone", "Health", "", 30, every);
+  s.targets = [{ id: "g1", title: "First paying customer", area: "Productivity", date: addDays(today, 40), time: "", reached: null, moves: [] }];
+  s.tasks.find((t) => t.id === "deep").target = "g1";
   s.labels = [
     { id: "l1", name: "An old relationship", about: "relationship", notes: [{ id: "n1", text: "It ended for good reasons, and I wrote them down when I was calm." }, { id: "n2", text: "I'm remembering the best days, not the ordinary ones." }] },
     { id: "l2", name: "Football", about: "scrolling" },

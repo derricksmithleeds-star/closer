@@ -180,6 +180,19 @@ test("an older version can't drop a subtask's own date, and finished tasks stay 
   s.entries.push({ id: "e", kind: "task", ref: "t", name: "Old name", area: "Health", start: now - 90000, end: now });
   S.toggleTask(s, "2026-12-28", s.tasks[0]);
   const p = pages(s, now);
-  assert.deepEqual(p["Closer tasks"][1].slice(5), ["'Buy shoes (2026-12-28 09:00)", 1, "2026-12-28", "Finished", 1.5]);
+  assert.deepEqual(p["Closer tasks"][1].slice(5), ["'Buy shoes (2026-12-28 09:00)", 1, "2026-12-28", "Finished", 1.5, "'"]);
   assert.equal(p["Closer time"][1][4], "'Shoes");
+});
+
+test("targets reach the Sheet and other devices with the script already in place, and an older version can't drop them", async () => {
+  const sheet = fakeSheet(KEY), a = device(sheet), b = device(sheet);
+  a.state.tasks.push({ ...task("t"), target: "g" }); a.state.targets = [{ id: "g", title: "Race", area: "Health", date: "2099-01-01", time: "", reached: null }];
+  await a.sync.connect({ url: URL_, key: KEY }); await b.sync.connect({ url: URL_, key: KEY });
+  assert.equal(b.state.targets[0].title, "Race"); assert.equal(b.state.tasks[0].target, "g");
+  assert.equal(sheet.tabs.get("Closer targets").cells[1][0], "Race");
+  const stripped = S.normalise(structuredClone(a.state)); delete stripped.targets; delete stripped.tasks[0].target;
+  const back = keepNotes(merge(a.state, a.state, stripped), a.state);
+  assert.deepEqual([back.targets, back.tasks[0].target], [a.state.targets, "g"]);
+  a.state.targets = []; a.state.tasks[0].target = null; await a.sync.now(); await b.sync.now(); // but a real deletion goes through
+  assert.deepEqual([b.state.targets, b.state.tasks[0].target], [[], null]);
 });

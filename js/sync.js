@@ -1,16 +1,16 @@
 // Keeps this device and the person's own Google Sheet in step.
 // The address and key of the Sheet live only in this browser. They must never be put in the repository.
-import { AREAS, MIN, blank, normalise, dateKey, addDays, clock, firstDay, daySummary } from "./store.js";
+import { AREAS, MIN, blank, normalise, dateKey, addDays, clock, firstDay, daySummary, targetAt, targetSteps } from "./store.js";
 
 export const SYNC_KEY = "closer.sync";
-const FORMAT = 3; // raise this when the saved data gains something older versions would drop
+const FORMAT = 4; // raise this when the saved data gains something older versions would drop
 const URL_RULE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
 
 /* ---------- what is shared ---------- */
 /** A running timer stays on the device that started it. Everything else is shared. */
 export const shared = (s) => {
-  const { v, createdOn, welcomed, settings, tasks, days, labels, entries, asked, reviewed } = normalise(structuredClone(s));
-  return ({ v, createdOn, welcomed, settings, tasks, days, labels, entries, asked, reviewed });
+  const { v, createdOn, welcomed, settings, tasks, targets, days, labels, entries, asked, reviewed } = normalise(structuredClone(s));
+  return ({ v, createdOn, welcomed, settings, tasks, ...(targets ? { targets } : {}), days, labels, entries, asked, reviewed });
 };
 const isMap = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 /** The same text for the same data, whatever order its keys are in. */
@@ -45,13 +45,15 @@ export function merge(base, mine, theirs) {
   }
   return mine;
 }
-/** A device still running an older version drops what it doesn't know (notes, subtask dates) when it saves. Put them back. */
+/** A device still running an older version drops what it doesn't know (notes, subtask dates, targets) when it saves. Put them back. */
 export function keepNotes(merged, ...known) {
   const tasks = merged.tasks.map((t) => {
-    const was = known.map((k) => k?.tasks?.find((x) => x.id === t.id)).filter(Boolean), root = t.root || was.find((x) => x.root)?.root;
-    return { ...t, ...(root ? { root } : {}), subs: t.subs.map((x) => ("start" in x ? x : { ...was.flatMap((w) => w.subs).find((y) => y.id === x.id && "start" in y), ...x })) };
+    const was = known.map((k) => k?.tasks?.find((x) => x.id === t.id)).filter(Boolean);
+    const fill = (x, from, keys) => ({ ...Object.fromEntries(keys.flatMap((k) => { const y = from.find((o) => k in o); return y && !(k in x) ? [[k, y[k]]] : []; })), ...x });
+    return { ...fill(t, was, ["root", "target"]), subs: t.subs.map((x) => fill(x, was.flatMap((w) => w.subs).filter((y) => y.id === x.id), ["start", "date", "target"])) };
   });
-  return { ...merged, tasks, labels: merged.labels.map((l) => (l.notes ? l : { ...l, ...known.flatMap((k) => k?.labels || []).filter((x) => x.id === l.id && x.notes).slice(0, 1).map((x) => ({ notes: x.notes }))[0] })) };
+  const targets = merged.targets || known.find((k) => k?.targets)?.targets;
+  return { ...merged, ...(targets ? { targets } : {}), tasks, labels: merged.labels.map((l) => (l.notes ? l : { ...l, ...known.flatMap((k) => k?.labels || []).filter((x) => x.id === l.id && x.notes).slice(0, 1).map((x) => ({ notes: x.notes }))[0] })) };
 }
 /** First contact between this device and a Sheet that already has data: keep both, and use the Sheet's settings. */
 export function firstMerge(mine, theirs) {
@@ -71,10 +73,13 @@ export function pages(s, now) {
     days.push([k, d.planned, d.done, ...AREAS.map((a) => minutes(d.areas[a])), minutes(d.lost), minutes(d.rest), d.total ? Math.round((d.good / d.total) * 100) : 0, d.total ? Math.round((d.lost / d.total) * 100) : 0, seconds(d.lost), d.times]);
   }
   const status = (t, done) => { const d = s.days[t.date]?.[t.id] || {}; return t.repeat ? (t.until ? "Stopped" : "Repeats") : done.length ? "Finished" : d.moved ? "Moved" : d.letGo ? "Let go" : d.removed ? "Removed" : "To do"; };
+  const targetName = (id) => id && (s.targets || []).find((t) => t.id === id)?.title;
   const doneOn = (id) => Object.keys(s.days).filter((k) => s.days[k]?.[id]?.done).sort();
   return {
-    "Closer tasks": [["Task", "Area", "When", "Start", "Minutes", "Subtasks", "Times done", "Last done", "Status", "Time spent (min)"],
-      ...s.tasks.map((t) => { const d = doneOn(t.id); return [text(t.title), t.area, text(when(t)), text(t.start), t.mins, text(t.subs.map((x) => x.title + (x.date || x.start ? ` (${[x.date, x.start].filter(Boolean).join(" ")})` : "")).join(", ")), d.length, d.at(-1) || "", status(t, d), minutes(s.entries.reduce((n, e) => n + (e.kind === "task" && e.ref === t.id ? e.end - e.start : 0), 0))]; })],
+    "Closer tasks": [["Task", "Area", "When", "Start", "Minutes", "Subtasks", "Times done", "Last done", "Status", "Time spent (min)", "Target"],
+      ...s.tasks.map((t) => { const d = doneOn(t.id); return [text(t.title), t.area, text(when(t)), text(t.start), t.mins, text(t.subs.map((x) => x.title + (x.date || x.start ? ` (${[x.date, x.start].filter(Boolean).join(" ")})` : "")).join(", ")), d.length, d.at(-1) || "", status(t, d), minutes(s.entries.reduce((n, e) => n + (e.kind === "task" && e.ref === t.id ? e.end - e.start : 0), 0)), text([...new Set([t, ...t.subs].map((x) => targetName(x.target)).filter(Boolean))].join(", "))]; })],
+    "Closer targets": [["Target", "Area", "Due date", "Due time", "Status", "Reached on", "Steps done", "Steps", "Time spent (min)", "Times rescheduled", "Reasons"],
+      ...(s.targets || []).map((t) => { const r = targetSteps(s, t.id, dateKey(now)); return [text(t.title), t.area, t.date, text(t.time), t.reached ? "Reached" : targetAt(t) < now ? "Past its date" : "In progress", t.reached ? dateKey(t.reached) : "", r.done, r.done + r.open.length, minutes(r.ms), (t.moves || []).length, text((t.moves || []).map((m) => m.reason).join(", "))]; })],
     "Closer time": [["Date", "Started", "Ended", "Minutes", "What", "Kind", "Area", "Seconds"],
       ...[...s.entries].sort((a, b) => b.start - a.start).map((e) => [dateKey(e.start), text(clock(e.start)), text(clock(e.end)), minutes(e.end - e.start), text((e.kind === "label" && s.labels.find((l) => l.id === e.ref)?.name) || (e.kind === "task" && s.tasks.find((t) => t.id === e.ref)?.title) || e.name), { task: "Task", label: "Distraction", break: "Break" }[e.kind], e.area || "", seconds(e.end - e.start)])],
     "Closer notes": [["Label", "Note to myself"], ...s.labels.flatMap((l) => (l.notes || []).map((n) => [text(l.name), text(n.text)]))],

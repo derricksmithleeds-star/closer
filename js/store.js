@@ -57,13 +57,18 @@ export function normalise(raw) {
   if (isKey(raw.createdOn)) s.createdOn = raw.createdOn;
   s.welcomed = !!raw.welcomed; s.example = !!raw.example;
   const list = (x) => (Array.isArray(x) ? x.filter(isObj) : []);
+  // Targets, and what's attached to them, are left out when absent for the same reason as notes below.
+  if (Array.isArray(raw.targets)) s.targets = list(raw.targets).filter((t) => t.id && t.title && AREAS.includes(t.area) && isKey(t.date))
+    .map((t) => ({ id: String(t.id), title: String(t.title), area: t.area, date: t.date, time: isTime(t.time) ? t.time : "", reached: t.reached > 0 ? +t.reached : null,
+      moves: list(t.moves).filter((m) => m.id && m.at > 0).map((m) => ({ id: String(m.id), at: +m.at, from: String(m.from || ""), reason: String(m.reason || "") })) }));
+  const linked = (x) => ("target" in x ? { target: x.target ? String(x.target) : null } : {});
   s.tasks = list(raw.tasks).filter((t) => t.id && t.title && AREAS.includes(t.area) && t.mins > 0).map((t) => ({
-    id: String(t.id), ...(t.root ? { root: String(t.root) } : {}), title: String(t.title), area: t.area, mins: +t.mins,
+    id: String(t.id), ...(t.root ? { root: String(t.root) } : {}), ...linked(t), title: String(t.title), area: t.area, mins: +t.mins,
     start: isTime(t.start) ? t.start : "",
     repeat: Array.isArray(t.repeat) ? t.repeat.filter((d) => d >= 0 && d <= 6) : null,
     date: isKey(t.date) ? t.date : null, from: isKey(t.from) ? t.from : s.createdOn, until: isKey(t.until) ? t.until : null,
     // A subtask follows its task unless it has its own date or time. Left out when absent, so data from an older version can be told apart.
-    subs: list(t.subs).map((x) => ({ id: String(x.id), title: String(x.title), ...("start" in x ? { start: isTime(x.start) ? x.start : "" } : {}), ...("date" in x ? { date: isKey(x.date) ? x.date : null } : {}) })),
+    subs: list(t.subs).map((x) => ({ id: String(x.id), title: String(x.title), ...linked(x), ...("start" in x ? { start: isTime(x.start) ? x.start : "" } : {}), ...("date" in x ? { date: isKey(x.date) ? x.date : null } : {}) })),
   })).filter((t) => t.repeat?.length || t.date);
   s.labels = list(raw.labels).filter((l) => l.id && l.name).map((l) => ({ id: String(l.id), name: String(l.name), about: String(l.about || "other"),
     // Left out when absent, which is how data saved before notes existed is told apart from "all notes deleted".
@@ -156,6 +161,62 @@ export function overdue(s, key, now) {
     const due = atTime(key, t.start);
     return now > (trackedOn(s, t.id, key, now) ? due + t.mins * MIN : due + 10 * MIN);
   });
+}
+
+/* ---------- long-term targets ---------- */
+/** When a target is due. Without a time, it has until the end of its day. */
+export const targetAt = (t) => (t.time ? atTime(t.date, t.time) : atTime(addDays(t.date, 1)));
+export const openTargets = (s) => (s.targets || []).filter((t) => !t.reached).sort((a, b) => targetAt(a) - targetAt(b));
+
+/** The target whose time ran out first and hasn't been answered for yet. */
+export const dueTarget = (s, now) => openTargets(s).find((t) => targetAt(t) <= now) || null;
+/** Gives a target a new date and remembers when and why. */
+export function rescheduleTarget(t, date, time, reason, now) {
+  t.moves = [...(t.moves || []), { id: uid(), at: now, from: [t.date, t.time].filter(Boolean).join(" "), reason }];
+  Object.assign(t, { date, time });
+}
+/** Targets completed and rescheduled in a day, week or month, with how often each reason was given. */
+export function targetSummary(s, kind, key) {
+  const days = new Set(rangeDays(kind, key)), list = s.targets || [], moves = list.flatMap((t) => (t.moves || []).filter((m) => days.has(dateKey(m.at)))), reasons = {};
+  for (const m of moves) reasons[m.reason] = (reasons[m.reason] || 0) + 1;
+  return { done: list.filter((t) => t.reached && days.has(dateKey(t.reached))), moved: moves.length, reasons: Object.entries(reasons).sort((a, b) => b[1] - a[1]) };
+}
+
+/**
+ * What's attached to a target. One-off steps are finished once; repeating ones never are, so they're counted by how often they were done.
+ * Time comes from whole tasks only, because the timer runs on a task and not on one of its subtasks.
+ */
+export function targetSteps(s, id, key) {
+  const groups = new Map(), r = { open: [], repeats: [], done: 0, ms: 0, subs: false };
+  for (const t of s.tasks) { const root = t.root || t.id; groups.set(root, [...(groups.get(root) || []), t]); }
+  for (const copies of groups.values()) {
+    const once = copies.filter((t) => !t.repeat), t = copies.find((x) => x.repeat && !(x.until && x.until <= key)) || once.filter((x) => !dayState(s, x.date, x.id).moved).at(-1) || once.at(-1) || copies.at(-1);
+    const whole = t.target === id, subs = whole ? [] : t.subs.filter((x) => x.target === id);
+    if (!whole && !subs.length) continue;
+    const ids = new Set(copies.map((x) => x.id));
+    if (whole) r.ms += s.entries.reduce((n, e) => n + (e.kind === "task" && ids.has(e.ref) ? e.end - e.start : 0), 0);
+    else r.subs = true;
+    if (t.repeat) {
+      if (t.until && t.until <= key) continue;
+      let day = key > t.from ? key : t.from;
+      for (let i = 0; i < 8 && !(occursOn(t, day) && isOpen(dayState(s, day, t.id))); i++) day = addDays(day, 1);
+      const times = (f) => Object.values(s.days).reduce((n, d) => n + copies.filter((x) => d[x.id] && f(d[x.id])).length, 0);
+      if (whole) r.repeats.push({ t, day, times: times((d) => d.done) });
+      for (const sub of subs) r.repeats.push({ t, sub, day, times: times((d) => d.done || d.subs?.includes(sub.id)) });
+      continue;
+    }
+    const d = dayState(s, t.date, t.id), add = (sub, done) => (done ? r.done++ : !d.removed && !d.letGo && r.open.push({ t, ...(sub ? { sub } : {}), day: t.date }));
+    if (whole) add(null, d.done);
+    for (const sub of subs) add(sub, d.done || d.subs?.includes(sub.id));
+  }
+  r.open.sort((a, b) => (a.sub?.date || a.day).localeCompare(b.sub?.date || b.day));
+  r.complete = r.done > 0 && !r.open.length && !r.repeats.length;
+  return r;
+}
+/** Removes a target. Its tasks stay, on their own. */
+export function dropTarget(s, id) {
+  s.targets = (s.targets || []).filter((t) => t.id !== id);
+  for (const t of s.tasks) for (const x of [t, ...t.subs]) if (x.target === id) x.target = null;
 }
 
 /* ---------- timers ---------- */
