@@ -1,0 +1,225 @@
+// Keeps this device and the person's own Google Sheet in step.
+// The address and key of the Sheet live only in this browser. They must never be put in the repository.
+import { AREAS, MIN, blank, normalise, dateKey, addDays, clock, firstDay, daySummary } from "./store.js";
+
+export const SYNC_KEY = "closer.sync";
+const URL_RULE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
+
+/* ---------- what is shared ---------- */
+/** A running timer stays on the device that started it. Everything else is shared. */
+export const shared = (s) => {
+  const { v, createdOn, welcomed, settings, tasks, days, labels, entries, asked, reviewed } = normalise(structuredClone(s));
+  return ({ v, createdOn, welcomed, settings, tasks, days, labels, entries, asked, reviewed });
+};
+const isMap = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+/** The same text for the same data, whatever order its keys are in. */
+export const canon = (x) => JSON.stringify(x, (_, v) => (isMap(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v)) ?? "";
+const same = (a, b) => canon(a) === canon(b);
+const hasIds = (a) => a.some((x) => isMap(x) && x.id !== undefined);
+const byId = (a) => Object.fromEntries((a || []).map((x) => [x.id, x]));
+
+/**
+ * Three-way merge: `base` is what both sides last agreed on. A change on one side is kept;
+ * if both changed the same thing, this device wins, but a change always beats a deletion.
+ */
+export function merge(base, mine, theirs) {
+  if (same(mine, base)) return theirs;
+  if (same(theirs, base) || same(mine, theirs)) return mine;
+  if (mine === undefined || theirs === undefined) return mine ?? theirs;
+  if (Array.isArray(mine) && Array.isArray(theirs)) {
+    const old = Array.isArray(base) ? base : [];
+    if (hasIds([...mine, ...theirs, ...old])) {
+      const a = byId(old), b = byId(mine), c = byId(theirs);
+      return [...new Set([...theirs, ...mine].map((x) => x.id))].map((id) => merge(a[id], b[id], c[id])).filter((x) => x !== undefined);
+    }
+    return [...theirs.filter((x) => mine.includes(x) || !old.includes(x)), ...mine.filter((x) => !theirs.includes(x) && !old.includes(x))];
+  }
+  if (isMap(mine) && isMap(theirs)) {
+    const old = isMap(base) ? base : {}, out = {};
+    for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+      const v = merge(old[k], mine[k], theirs[k]);
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  return mine;
+}
+/** First contact between this device and a Sheet that already has data: keep both, and use the Sheet's settings. */
+export function firstMerge(mine, theirs) {
+  const out = merge({ ...blank(), settings: mine.settings, createdOn: mine.createdOn, welcomed: mine.welcomed, days: {}, asked: {}, reviewed: {} }, mine, theirs);
+  return { ...out, welcomed: true, createdOn: mine.entries.length || mine.tasks.length ? [mine.createdOn, theirs.createdOn].sort()[0] : theirs.createdOn };
+}
+
+/* ---------- pages people can read in the Sheet ---------- */
+const text = (v) => "'" + v; // the apostrophe tells Sheets it's words, never a formula
+const minutes = (ms) => Math.round(ms / MIN);
+export function pages(s, now) {
+  const when = (t) => (t.repeat ? t.repeat.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ") : t.date);
+  const days = [];
+  for (let k = firstDay(s), end = dateKey(now); k <= end; k = addDays(k, 1)) {
+    const d = daySummary(s, k, now);
+    days.push([k, d.planned, d.done, ...AREAS.map((a) => minutes(d.areas[a])), minutes(d.lost), minutes(d.rest), d.total ? Math.round((d.good / d.total) * 100) : 0, d.total ? Math.round((d.lost / d.total) * 100) : 0]);
+  }
+  const doneOn = (id) => Object.keys(s.days).filter((k) => s.days[k]?.[id]?.done).sort();
+  return {
+    "Closer tasks": [["Task", "Area", "When", "Start", "Minutes", "Subtasks", "Times done", "Last done"],
+      ...s.tasks.map((t) => { const d = doneOn(t.id); return [text(t.title), t.area, text(when(t)), text(t.start), t.mins, text(t.subs.map((x) => x.title).join(", ")), d.length, d.at(-1) || ""]; })],
+    "Closer time": [["Date", "Started", "Ended", "Minutes", "What", "Kind", "Area"],
+      ...[...s.entries].sort((a, b) => b.start - a.start).map((e) => [dateKey(e.start), text(clock(e.start)), text(clock(e.end)), minutes(e.end - e.start), text((e.kind === "label" && s.labels.find((l) => l.id === e.ref)?.name) || e.name), { task: "Task", label: "Distraction", break: "Break" }[e.kind], e.area || ""])],
+    "Closer days": [["Date", "Planned", "Done", ...AREAS.map((a) => a + " (min)"), "Distracted (min)", "Breaks (min)", "What matters %", "Distracted %"], ...days.reverse()],
+  };
+}
+
+/* ---------- the script that goes in the Sheet ---------- */
+export const newKey = () => [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const sheetScript = (key) => `/**
+ * Saves Closer to this Google Sheet. Keep this code private: the key below opens your data.
+ * @OnlyCurrentDoc
+ */
+const KEY = "${key}";
+const DATA = "Closer data (don't edit)";
+
+function doGet() {
+  return ContentService.createTextOutput("Your Sheet is ready. Copy this page's address and paste it into Closer.");
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  let reply;
+  try {
+    lock.waitLock(20000);
+    const ask = JSON.parse(e.postData.contents);
+    reply = ask.key === KEY ? answer(ask) : { error: "key" };
+  } catch (err) {
+    reply = { error: String(err) };
+  } finally {
+    lock.releaseLock();
+  }
+  return ContentService.createTextOutput(JSON.stringify(reply)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function answer(ask) {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = book.getSheetByName(DATA) || book.insertSheet(DATA, book.getNumSheets());
+  const rows = sheet.getLastRow() ? sheet.getRange(1, 1, sheet.getLastRow(), 1).getValues() : [];
+  const rev = rows.length ? Number(String(rows[0][0]).slice(1)) : 0;
+  if (rows.length && !(rev > 0)) return { error: "data" };
+  const data = () => rows.slice(1).map((r) => String(r[0]).slice(1)).join("");
+  if (ask.op !== "save") return ask.rev === rev ? { rev: rev } : { rev: rev, data: data() };
+  if (ask.rev !== rev) return { rev: rev, data: data(), conflict: true };
+
+  // Each cell holds up to 50,000 characters, so the data is cut into pieces. "~" keeps Sheets from reading them as numbers.
+  const next = [["~" + (rev + 1)]];
+  for (let i = 0; i < ask.data.length; i += 40000) next.push(["~" + ask.data.slice(i, i + 40000)]);
+  fit(sheet, next);
+  Object.keys(ask.pages || {}).forEach((name) => {
+    const page = book.getSheetByName(name) || book.insertSheet(name, 0);
+    fit(page, ask.pages[name]);
+    page.setFrozenRows(1);
+    page.getRange(1, 1, 1, ask.pages[name][0].length).setFontWeight("bold");
+  });
+  return { rev: rev + 1 };
+}
+
+/** Writes the rows first and clears what's left over after, so the page is never empty in between. */
+function fit(sheet, rows) {
+  const width = rows[0].length, before = sheet.getLastRow();
+  if (sheet.getMaxRows() < rows.length) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length - sheet.getMaxRows());
+  if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  sheet.getRange(1, 1, rows.length, width).setValues(rows);
+  if (before > rows.length) sheet.getRange(rows.length + 1, 1, before - rows.length, width).clearContent();
+}
+`;
+
+/* ---------- connection details ---------- */
+export const cleanUrl = (v) => { const u = String(v).trim().split(/[?#]/)[0]; return URL_RULE.test(u) ? u : null; };
+export const makeCode = (c) => `closer:${c.key}:${c.url}`;
+export function readCode(v) {
+  const m = String(v).trim().match(/^closer:([0-9a-f]{40}):(.+)$/), url = m && cleanUrl(m[2]);
+  return url ? { key: m[1], url } : null;
+}
+
+export const PROBLEMS = {
+  reach: "Closer can't reach your Sheet. Check you're online, and that the deployment says Anyone under Who has access.",
+  key: "The Sheet has a different key. Paste Closer's script into it again, then deploy it as a new version.",
+  data: "The data page in your Sheet has been changed by hand. In Google Sheets, use File, Version history to put it back.",
+  other: "Your Sheet gave an error. Closer will keep trying, and nothing on this device is lost.",
+};
+class Problem extends Error {}
+
+/**
+ * @param app { get(): state, set(shared): void, changed(): void } how to read, replace and announce the app's data
+ * @param store localStorage, or something like it
+ */
+export function createSync(app, store, send = post) {
+  let conf = read(), running = null, again = false, timer = null;
+  const me = {
+    problem: "", busy: false,
+    get on() { return !!conf?.url; },
+    get key() { return conf?.key; },
+    get url() { return conf?.url; },
+    get savedAt() { return conf?.savedAt || 0; },
+    get waiting() { return me.on && !same(shared(app.get()), conf.base); },
+    prepare() { if (!conf) { conf = { key: newKey() }; keep(); } return conf.key; },
+    connect(c) { conf = { ...conf, ...c, rev: -1, base: null, savedAt: 0 }; keep(); return me.now(); },
+    disconnect() { clearTimeout(timer); conf = null; me.problem = ""; store.removeItem(SYNC_KEY); },
+    /** A connection that never worked: keep the key, because the script may already hold it. */
+    unlink() { clearTimeout(timer); conf = { key: conf.key }; me.problem = ""; keep(); },
+    /** Another tab on this device has moved on. */
+    reload() { conf = read(); },
+    /** Forget what was last agreed, so an empty device is never mistaken for one where everything was deleted. */
+    fresh() { if (conf?.url) { conf.base = null; conf.rev = -1; keep(); } },
+    later() { if (me.on) { clearTimeout(timer); timer = setTimeout(me.now, 2500); } },
+    now() {
+      clearTimeout(timer);
+      if (!me.on || app.get().example) return Promise.resolve(false);
+      if (running) { again = true; return running; }
+      me.busy = true; app.changed();
+      running = round(conf).then(() => { me.problem = ""; return true; }, (e) => { me.problem = e instanceof Problem ? e.message : PROBLEMS.other; if (!(e instanceof Problem)) console.warn("Closer sync:", e); return false; })
+        .finally(() => { running = null; me.busy = false; app.changed(); if (again) { again = false; me.later(); } });
+      return running;
+    },
+  };
+  function read() { try { return JSON.parse(store.getItem(SYNC_KEY)); } catch { return null; } }
+  function keep() { try { store.setItem(SYNC_KEY, JSON.stringify(conf)); } catch { /* the app already warns when saving fails */ } }
+
+  async function ask(c, body) {
+    const r = await send(c.url, { key: c.key, ...body });
+    if (r.error) throw new Problem(PROBLEMS[r.error] || PROBLEMS.other);
+    if (!(r.rev >= 0)) throw new Problem(PROBLEMS.other);
+    return r;
+  }
+  async function round(c) {
+    for (let i = 0; i < 6; i++) {
+      const sent = shared(app.get()), dirty = !same(sent, c.base) && c.rev >= 0;
+      const r = await ask(c, dirty ? { op: "save", rev: c.rev, data: JSON.stringify(sent), pages: pages(app.get(), Date.now()) } : { op: "load", rev: c.rev });
+      if (c !== conf) return; // disconnected, or connected to another Sheet, while waiting
+      if (r.data === undefined) { // saved, or nothing new
+        if (dirty) c.base = sent;
+        c.rev = r.rev;
+      } else if (r.data === "") c.rev = r.rev; // a new, empty Sheet: the next turn fills it
+      else {
+        let theirs = null;
+        try { theirs = normalise(JSON.parse(r.data)); } catch { /* handled below */ }
+        if (!theirs) throw new Problem(PROBLEMS.data);
+        theirs = shared(theirs);
+        const mine = shared(app.get());
+        app.set(structuredClone(c.base ? merge(c.base, mine, theirs) : firstMerge(mine, theirs))); // a copy: the app changes its data in place, and `base` must not move with it
+        c.base = theirs; c.rev = r.rev;
+      }
+      if (same(shared(app.get()), c.base)) { c.savedAt = Date.now(); keep(); return; }
+      keep();
+    }
+    again = true;
+  }
+  return me;
+}
+
+async function post(url, body) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 45000);
+  try {
+    // Plain text keeps this a simple request, which is the only kind a Google script accepts from another site.
+    const r = await fetch(url, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow", credentials: "omit", signal: stop.signal });
+    return await r.json();
+  } catch { throw new Problem(PROBLEMS.reach); } finally { clearTimeout(t); }
+}

@@ -171,3 +171,4 @@ dialog[open]{animation:up .25s ease-out}@keyframes up{from{transform:translateY(
 }
 @media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 .focus>.btns{margin:0 0 12px}.focus>.seg{margin-bottom:12px}.focus>.verse+.btns{margin-top:12px}.tag{white-space:nowrap}.tile .row{flex-wrap:wrap}.tile .row:first-child{flex-wrap:nowrap}
+.steps{margin:0;padding-left:24px;display:grid;gap:14px}.steps li::marker{font-weight:700}.steps .btn{display:flex;margin-top:10px}.note .error,.card .error{color:#a02413}

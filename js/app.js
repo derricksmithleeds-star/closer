@@ -2,6 +2,7 @@ import * as S from "./store.js";
 import { VERSES, THEMES } from "./verses.js";
 import { ABOUTS, DISTRACTED, STUCK, GO_LABELS, REVIEW_REASONS, HELP_TEXT } from "./messages.js";
 import { exampleState } from "./example.js";
+import { createSync, sheetScript, cleanUrl, makeCode, readCode, SYNC_KEY } from "./sync.js";
 
 const { MIN, AREAS } = S;
 const AWAY = 30 * MIN; // ask about a timer left running this long with the app closed
@@ -12,20 +13,43 @@ const today = () => S.dateKey(now());
 const areaClass = (a) => "a-" + a.toLowerCase();
 
 /* ---------- saving ---------- */
+let hadData = true; // false when this browser held nothing to begin with
 let state = load();
 let saveFailed = false;
 function load() {
-  try { return S.normalise(JSON.parse(localStorage.getItem(S.KEY))) || S.blank(); } catch { return S.blank(); }
+  let s = null;
+  try { s = S.normalise(JSON.parse(localStorage.getItem(S.KEY))); } catch { /* start fresh below */ }
+  hadData = !!s;
+  return s || S.blank();
 }
-function save() {
+/** Saves on this device, then sends it to the Sheet a moment later if one is connected. */
+function save() { store(); sync.later(); }
+function store() {
   try { localStorage.setItem(S.KEY, JSON.stringify(state)); saveFailed = false; }
   catch { if (!saveFailed) toast("This browser isn't letting Closer save. Your entries will be lost when you close it."); saveFailed = true; }
 }
-addEventListener("storage", (e) => { if (e.key === S.KEY) { state = load(); if (!ui.sheet) render(); } });
+addEventListener("storage", (e) => {
+  if (e.key === SYNC_KEY) sync.reload();
+  if (e.key === S.KEY) { state = load(); if (!ui.sheet) render(); } });
 
 /* ---------- screen state ---------- */
 const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: 0, verse: 0 };
 const commit = () => { save(); render(); };
+
+/* ---------- the person's own Google Sheet ---------- */
+const isTyping = () => $("#view").contains(document.activeElement) && document.activeElement.matches("input");
+const sync = createSync({
+  get: () => state,
+  set: (data) => { const { active, pomo } = state; state = S.normalise({ ...data, active, pomo }); store(); if (!ui.sheet && !isTyping()) keepPlace(render); },
+  changed: () => { const el = $("#sync-state"); if (el) el.innerHTML = syncState(); },
+}, localStore());
+if (!hadData) sync.fresh();
+function localStore() { try { return localStorage; } catch { return { getItem: () => null, setItem() {}, removeItem() {} }; } }
+function syncState() {
+  if (sync.problem) return `<span class="error">${esc(sync.problem)}</span>`;
+  if (sync.busy) return "Saving to your Sheet…";
+  return sync.savedAt ? `${sync.waiting ? "Changes waiting to be saved. Last saved" : "Everything is saved. Last checked"} ${dayName(S.dateKey(sync.savedAt)).toLowerCase()} at ${S.clock(sync.savedAt)}.` : "Not saved yet.";
+}
 
 /* ---------- words for time ---------- */
 const mins = (ms) => {
@@ -103,6 +127,7 @@ function viewToday() {
     </header>
     <div class="week">${days.map((k) => `<button data-act="day" data-v="${k}" ${k === key ? 'aria-current="date"' : ""} class="${k === today() ? "now" : ""}" aria-label="${fmt(k, { weekday: "long", day: "numeric", month: "long" })}"><span>${fmt(k, { weekday: "short" }).slice(0, 3)}</span><b>${+k.slice(8)}</b></button>`).join("")}</div>
     ${state.example ? `<div class="note"><p>You're looking at made-up example data.</p>${btn("clear-example", "Clear it and start mine", "small")}</div>` : ""}
+    ${sync.on && sync.problem ? `<div class="note"><p>Not saved to your Sheet yet. It's safe on this device.</p>${btn("goto", "See why", "small", 'data-v="settings"')}</div>` : ""}
     ${activeStrip()}
     <div class="tiles">
       <div class="tile orange"><span class="row"><span>${dayName(key)}</span>${icon("today")}</span><strong>${fmt(key, { weekday: "short", day: "numeric", month: "long" })}</strong><span class="row"><span class="tag">${r.done} of ${r.planned} done</span><span>${plan ? mins(plan) : ""}</span></span></div>
@@ -246,7 +271,9 @@ function viewSettings() {
       <label class="switch"><input type="checkbox" id="sound" data-set="sound" ${s.sound ? "checked" : ""}><span>Play a soft sound when a session ends</span></label></section>
     <section class="card"><header class="row"><h2>Distraction labels</h2>${btn("label-edit", "Add label", "small dark")}</header>
       ${state.labels.length ? `<ul class="plain">${state.labels.map((l) => `<li><button data-act="label-edit" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><small>${ABOUTS[l.about] || ABOUTS.other}</small></button></li>`).join("")}</ul>` : `<p class="soft">Labels are whatever pulls you away: a name, a team, an app.</p>`}</section>
-    <section class="card"><h2>Your data</h2><p class="soft">Everything stays in this browser on this device. Clearing your browser's data deletes it, so copy a backup now and then.</p><div class="btns">${btn("backup", "Copy a backup")}${btn("restore", "Restore")}</div>
+    <section class="card"><h2>Google Sheet</h2>${state.example ? `<p class="soft">Clear the example data first, then you can connect a Sheet.</p>` : sync.on ? `<p class="soft" id="sync-state" role="status">${syncState()}</p><div class="btns">${btn("sync-now", "Save now")}${btn("sync-share", "Connect another device")}</div><div class="btns">${btn("sync-off", "Disconnect", "quiet")}</div>`
+      : `<p class="soft">Keep your tasks and records in your own private Sheet, and share them between your phone and laptop.</p><div class="btns">${btn("sync-setup", "Connect a Sheet", "dark")}${btn("sync-join", "I have a connection code")}</div>`}</section>
+    <section class="card"><h2>Your data</h2><p class="soft">${sync.on ? "A copy is kept in this browser too, so Closer works without a signal." : "Without a Sheet, everything stays in this browser only. Another browser, or the app on your home screen, starts empty."}</p><div class="btns">${btn("backup", "Copy a backup")}${btn("restore", "Restore")}</div>
       <div class="btns">${btn("wipe", "Delete everything", "quiet")}</div></section>
     <p class="fine">Verses are from the World English Bible, which is in the public domain. Each one shows its book, chapter and verse so you can read it in your own Bible.</p></div>`;
 }
@@ -256,7 +283,27 @@ const SHEETS = {
   welcome: () => `<h1 id="sheet-title" tabindex="-1">Closer <span>to God, and to the life in front of you</span></h1>
     <p>Plan each day, time what you do, and be honest about what pulls you away. First, when are you usually awake?</p>
     <div class="pair"><label>From<input type="time" id="w-from" value="${state.settings.wakeStart}"></label><label>To<input type="time" id="w-to" value="${state.settings.wakeEnd}"></label></div>
-    <div class="btns up">${btn("welcome", "Start my first day", "dark")}${btn("example", "Look around with example data")}</div>`,
+    <div class="btns up">${btn("welcome", "Start my first day", "dark")}${btn("example", "Look around with example data")}${btn("sync-join", "I already use Closer on another device", "quiet")}</div>`,
+
+  setup: ({ url, error, busy }) => `<h1 id="sheet-title" tabindex="-1">Connect a Sheet <span>once, on a computer</span></h1>
+    <ol class="steps">
+      <li>Open a <a href="https://sheets.new" target="_blank" rel="noopener">new Google Sheet</a> and name it Closer.</li>
+      <li>In its menu choose <b>Extensions</b>, then <b>Apps Script</b>.</li>
+      <li>Delete what's there, paste this script and press the save icon.${btn("sync-copy", "Copy the script", "small dark")}</li>
+      <li>Press <b>Deploy</b>, then <b>New deployment</b>. Press the cog and choose <b>Web app</b>.</li>
+      <li>Set <b>Execute as</b> to <b>Me</b> and <b>Who has access</b> to <b>Anyone</b>, then press <b>Deploy</b>.</li>
+      <li>Google asks you to authorise it. It may say it hasn't verified the app, because the script is your own. Choose <b>Advanced</b>, then <b>Go to</b> your project, then <b>Allow</b>.</li>
+      <li>Copy the <b>Web app</b> address and paste it here.</li>
+    </ol>
+    <label>Web app address<input type="url" id="y-url" autocomplete="off" value="${esc(url)}" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+    <div class="btns">${btn("sync-connect", busy ? "Connecting…" : "Connect", "dark", busy ? "disabled" : "")}</div>
+    <p class="soft">Your Sheet stays private to your Google account. "Anyone" only lets Closer knock on the door, and the secret key inside the script is what opens it. Don't share the script or the address.</p>`,
+
+  join: ({ code, error, busy }) => `<h1 id="sheet-title" tabindex="-1">Use your connection code</h1><p>On the device that's already connected, open Settings and choose <b>Connect another device</b> to copy the code.</p>
+    <label>Connection code<input id="y-code" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(code)}" placeholder="closer:…"></label>
+    ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+    <div class="btns">${btn("sync-join-go", busy ? "Connecting…" : "Connect", "dark", busy ? "disabled" : "")}</div>`,
 
   task: ({ id, day }) => {
     const t = taskBy(id), d = S.dayState(state, day, id), used = S.trackedOn(state, id, day, now()), live = state.active?.kind === "task" && state.active.ref === id;
@@ -337,10 +384,10 @@ const SHEETS = {
       <div class="btns">${id ? btn("log-delete", "Delete") : ""}${btn("log-save", "Save", "dark")}</div>`;
   },
 
-  text: ({ mode, value, error }) => `<h1 id="sheet-title" tabindex="-1">${mode === "copy" ? "Your backup" : "Restore a backup"}</h1><p>${mode === "copy" ? "Copy all of this text and keep it somewhere private. It includes your labels." : "Paste your backup here. It replaces everything in Closer on this device."}</p>
-    <textarea id="t-data" rows="8" aria-label="Backup text" ${mode === "copy" ? "readonly" : ""}>${esc(value)}</textarea>${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}${mode === "copy" ? "" : `<div class="btns">${btn("restore-go", "Replace my data", "dark")}</div>`}`,
+  text: ({ mode, value, error, title, note }) => `<h1 id="sheet-title" tabindex="-1">${title || (mode === "copy" ? "Your backup" : "Restore a backup")}</h1><p>${note ? note : mode === "copy" ? "Copy all of this text and keep it somewhere private. It includes your labels." : "Paste your backup here. It replaces everything in Closer on this device."}</p>
+    <textarea id="t-data" rows="8" aria-label="Text to copy or paste" ${mode === "copy" ? "readonly" : ""}>${esc(value)}</textarea>${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}${mode === "copy" ? "" : `<div class="btns">${btn("restore-go", "Replace my data", "dark")}</div>`}`,
 
-  wipe: () => `<h1 id="sheet-title" tabindex="-1">Delete everything?</h1><p>This removes every task, label and entry from this device. It can't be undone.</p><div class="btns">${btn("close", "Keep it")}${btn("wipe-go", "Delete everything", "dark")}</div>`,
+  wipe: () => `<h1 id="sheet-title" tabindex="-1">Delete everything?</h1><p>This removes every task, label and entry from this device. It can't be undone.${sync.on ? " Your Google Sheet keeps its copy, and this device disconnects from it." : ""}</p><div class="btns">${btn("close", "Keep it")}${btn("wipe-go", "Delete everything", "dark")}</div>`,
 };
 
 const sheetEl = $("#sheet");
@@ -357,8 +404,8 @@ function drawSheet(focus) {
   if (focus) $("#sheet-title")?.focus({ preventScroll: true });
 }
 function closeSheet() { ui.sheet = null; if (sheetEl.open) sheetEl.close(); }
-sheetEl.addEventListener("cancel", (e) => { e.preventDefault(); if (!["welcome", "left"].includes(ui.sheet?.name)) { closeSheet(); render(); } });
-sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "label", "log"].includes(ui.sheet?.name)) { closeSheet(); render(); } });
+sheetEl.addEventListener("cancel", (e) => { e.preventDefault(); if (!["welcome", "left"].includes(ui.sheet?.name)) ACTIONS.close(); });
+sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "label", "log"].includes(ui.sheet?.name)) ACTIONS.close(); });
 
 /* ---------- toast and sound ---------- */
 let toastTimer, undo = null;
@@ -431,15 +478,15 @@ function tick() {
       const k = Math.floor((n - b.start) / S.FIVE);
       if (k !== ui.nudge) { ui.nudge = k; if (k) chime(); if (ui.view === "focus") render(); }
     }
-    if (n - lastSave > 15000) { lastSave = n; save(); }
+    if (n - lastSave > 15000) { lastSave = n; store(); }
     drawClock();
   }
   const minute = Math.floor(n / MIN);
   if (minute !== lastMinute) {
     lastMinute = minute;
     if (ui.knownToday !== today()) { if (ui.day === ui.knownToday) ui.day = today(); if (ui.rangeKey === ui.knownToday) ui.rangeKey = today(); ui.knownToday = today(); }
-    const typing = $("#view").contains(document.activeElement) && document.activeElement.matches("input");
-    if (!ui.sheet && !typing && (ui.view === "today" || ui.view === "progress")) keepPlace(render);
+    if (minute % 2 === 0 && document.visibilityState === "visible") sync.now(); // pick up changes from other devices
+    if (!ui.sheet && !isTyping() && (ui.view === "today" || ui.view === "progress")) keepPlace(render);
   }
 }
 /** Redraws without losing the keyboard focus or an opened table. */
@@ -465,7 +512,8 @@ function greet() {
   const asked = state.asked[today()] || [], late = S.overdue(state, today(), now()).find((t) => !asked.includes(t.id));
   if (late) { state.asked = { [today()]: [...asked, late.id] }; save(); openSheet("stuck", { id: late.id, day: today(), node: "root", opened: true }); }
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { tick(); greet(); } else save(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { tick(); sync.now().then(greet); } else { store(); if (sync.waiting) sync.now(); } });
+addEventListener("online", () => sync.now());
 
 /* ---------- actions ---------- */
 const val = (id) => $("#" + id)?.value.trim() ?? "";
@@ -514,7 +562,7 @@ function forget(id) { // a one-off task that's deleted takes its ticks with it; 
 
 const ACTIONS = {
   goto: (d) => go(d.v),
-  close: () => { ui.resume = null; closeSheet(); render(); },
+  close: () => { ui.resume = null; closeSheet(); render(); if (!state.welcomed) openSheet("welcome"); },
   undo: () => { $("#toast").classList.remove("on"); undo?.(); undo = null; },
   day: (d) => { ui.day = d.v; render(); },
   new: () => edit(null, ui.view === "today" ? ui.day : today()),
@@ -645,10 +693,27 @@ const ACTIONS = {
   },
   "log-delete": () => { const say = undoable("Entry deleted."), id = ui.sheet.id; state.entries = state.entries.filter((e) => e.id !== id); closeSheet(); commit(); say(); },
 
-  welcome: () => { const a = val("w-from"), b = val("w-to"); if (a && b && a !== b) Object.assign(state.settings, { wakeStart: a, wakeEnd: b }); state.welcomed = true; state.reviewed[S.addDays(today(), -1)] = true; closeSheet(); commit(); },
+  welcome: () => { const a = val("w-from"), b = val("w-to"); if (a && b && a !== b) Object.assign(state.settings, { wakeStart: a, wakeEnd: b }); state.welcomed = true; state.reviewed[S.addDays(today(), -1)] = true; navigator.storage?.persist?.().catch(() => {}); closeSheet(); commit(); },
   example: () => { state = exampleState(now()); closeSheet(); commit(); },
-  "clear-example": () => { state = S.blank(); closeSheet(); ui.view = "today"; commit(); greet(); },
-  backup: async () => { const text = JSON.stringify(state); try { await navigator.clipboard.writeText(text); toast("Backup copied. Paste it somewhere private."); } catch { openSheet("text", { mode: "copy", value: text }); } },
+  "clear-example": () => { state = S.blank(); sync.fresh(); closeSheet(); ui.view = "today"; commit(); greet(); },
+  backup: () => copy(JSON.stringify(state), "Backup copied. Paste it somewhere private.", {}),
+
+  "sync-setup": () => { sync.prepare(); openSheet("setup", { url: "" }); },
+  "sync-copy": async (d, el) => { try { await navigator.clipboard.writeText(sheetScript(sync.prepare())); el.textContent = "Copied"; } catch { openSheet("text", { mode: "copy", value: sheetScript(sync.prepare()), title: "The script", note: "Copy all of this and paste it into Apps Script. Then open Connect a Sheet again for the next step." }); } },
+  "sync-connect": () => {
+    const url = val("y-url"), good = cleanUrl(url);
+    if (!good) { Object.assign(ui.sheet, { url, error: "That isn't a web app address. It starts with https://script.google.com and ends with /exec." }); return drawSheet(); }
+    connect({ url: good }, { url });
+  },
+  "sync-join": () => openSheet("join", { code: "" }),
+  "sync-join-go": () => {
+    const code = val("y-code"), good = readCode(code);
+    if (!good) { Object.assign(ui.sheet, { code, error: "That isn't a full connection code. It starts with closer: and ends with /exec." }); return drawSheet(); }
+    connect(good, { code });
+  },
+  "sync-now": () => sync.now(),
+  "sync-share": () => copy(makeCode(sync), "Code copied. On the other device, open Settings and choose I have a connection code.", { title: "Connection code", note: "Copy this to your other device. It opens your data, so don't share it with anyone." }),
+  "sync-off": () => { if (sync.waiting && !ui.sureOff) { ui.sureOff = true; return toast("Some changes aren't in your Sheet yet. Press Disconnect again to go ahead."); } ui.sureOff = false; sync.disconnect(); render(); toast("Disconnected. Your Sheet and this device both keep their copies."); },
   restore: () => openSheet("text", { mode: "paste", value: "" }),
   "restore-go": () => {
     let next = null; const text = val("t-data");
@@ -657,13 +722,29 @@ const ACTIONS = {
     const say = undoable("Backup restored."); state = next; closeSheet(); commit(); say();
   },
   wipe: () => openSheet("wipe"),
-  "wipe-go": () => { state = S.blank(); closeSheet(); ui.view = "today"; commit(); greet(); },
+  "wipe-go": () => { sync.disconnect(); state = S.blank(); closeSheet(); ui.view = "today"; commit(); greet(); },
 };
+async function copy(text, done, sheet) {
+  try { await navigator.clipboard.writeText(text); toast(done); } catch { openSheet("text", { mode: "copy", value: text, ...sheet }); }
+}
+async function connect(details, fields) {
+  const sheet = Object.assign(ui.sheet, fields, { busy: true, error: "" });
+  drawSheet();
+  const ok = await sync.connect(details);
+  if (ok) {
+    if (!state.welcomed) { state.welcomed = true; state.reviewed[S.addDays(today(), -1)] = true; }
+    closeSheet(); commit(); toast("Connected. Closer now saves to your Sheet.");
+    return;
+  }
+  const error = sync.problem;
+  sync.unlink();
+  if (ui.sheet === sheet) { Object.assign(sheet, { busy: false, error }); drawSheet(); }
+}
 function readLog() { Object.assign(ui.sheet, { what: val("g-what"), start: val("g-start"), len: val("g-len") }); }
 
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");
-  if (el && !el.disabled) ACTIONS[el.dataset.act]?.(el.dataset);
+  if (el && !el.disabled) ACTIONS[el.dataset.act]?.(el.dataset, el);
 });
 document.addEventListener("change", (e) => {
   const el = e.target;
@@ -686,6 +767,6 @@ for (const type of ["pointerover", "focusin", "click"]) document.addEventListene
 });
 
 render();
-greet();
+if (sync.on && !state.example) sync.now().then(greet); else greet(); // hear from the other devices before asking about yesterday
 setInterval(tick, 500);
 if ("serviceWorker" in navigator && location.protocol === "https:" && self === top) navigator.serviceWorker.register("sw.js").catch(() => {});

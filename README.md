@@ -9,7 +9,9 @@ A phone-first web app for planning each day, staying in the present and seeing w
 - Day, week and month totals as a percentage of your waking hours.
 
 ## Privacy
-There is no account and no server. Everything you enter stays in your browser on your device. Settings has a backup you can copy and restore.
+What you enter stays in your browser. If you connect a Google Sheet (Settings, Connect a Sheet), it is also saved to that Sheet, in your own Google account, through a small script you add to it. The Sheet's address and key are kept only in your browser and in your Sheet. Never commit them here.
+
+The Sheet has three pages to read (tasks, time and days) and one data page that Closer uses. Edit things in Closer, not in the Sheet: the readable pages are rewritten on each save. A running timer stays on the device that started it.
 
 ## Run it
 It is plain HTML, CSS and JavaScript with no build step. `npm start` serves it locally and `npm test` runs the tests. To host it, turn on GitHub Pages for the main branch.
