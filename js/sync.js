@@ -4,7 +4,7 @@ import { AREAS, MIN, blank, normalise, dateKey, addDays, clock, firstDay, daySum
 import { addPage, takeRows } from "./rows.js";
 
 export const SYNC_KEY = "closer.sync";
-const FORMAT = 4; // raise this when the saved data gains something older versions would drop
+const FORMAT = 5; // raise this when the saved data gains something older versions would drop
 const URL_RULE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
 
 /* ---------- what is shared ---------- */
@@ -51,7 +51,7 @@ export function keepNotes(merged, ...known) {
   const tasks = merged.tasks.map((t) => {
     const was = known.map((k) => k?.tasks?.find((x) => x.id === t.id)).filter(Boolean);
     const fill = (x, from, keys) => ({ ...Object.fromEntries(keys.flatMap((k) => { const y = from.find((o) => k in o); return y && !(k in x) ? [[k, y[k]]] : []; })), ...x });
-    return { ...fill(t, was, ["root", "target"]), subs: t.subs.map((x) => fill(x, was.flatMap((w) => w.subs).filter((y) => y.id === x.id), ["start", "date", "target"])) };
+    return { ...fill(t, was, ["root", "target", "every", "details"]), subs: t.subs.map((x) => fill(x, was.flatMap((w) => w.subs).filter((y) => y.id === x.id), ["start", "date", "target", "details"])) };
   });
   const targets = merged.targets || known.find((k) => k?.targets)?.targets;
   return { ...merged, ...(targets ? { targets } : {}), tasks, labels: merged.labels.map((l) => (l.notes ? l : { ...l, ...known.flatMap((k) => k?.labels || []).filter((x) => x.id === l.id && x.notes).slice(0, 1).map((x) => ({ notes: x.notes }))[0] })) };
@@ -67,7 +67,7 @@ const text = (v) => "'" + v; // the apostrophe tells Sheets it's words, never a 
 const minutes = (ms) => Math.round((ms / MIN) * 10) / 10;
 const seconds = (ms) => Math.round(ms / 1000);
 export function pages(s, now) {
-  const when = (t) => (t.repeat ? t.repeat.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ") : t.date);
+  const when = (t) => (t.repeat ? t.repeat.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ") + (t.every === 2 ? " every 2 weeks" : "") : t.date);
   const days = [];
   for (let k = firstDay(s), end = dateKey(now); k <= end; k = addDays(k, 1)) {
     const d = daySummary(s, k, now);

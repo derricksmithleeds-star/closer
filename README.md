@@ -2,7 +2,7 @@
 
 A phone-first web app for planning each day, staying in the present and seeing where your time goes.
 
-- Daily and weekly tasks in four areas of life, with time targets. Subtasks are equal shares of a task and can have their own date and time.
+- Daily and weekly tasks in four areas of life, with time targets. Subtasks are equal shares of a task and can have their own date, time and instructions. Tasks repeat every week or every 2 weeks.
 - Finished tasks leave the lists. Their time still counts, and they stay in the saved data and the Sheet.
 - Long-term targets with a countdown in days and hours. Tasks or single subtasks can be attached to them. When the time is up, Closer asks whether it's done or needs a new date, and why.
 - Pomodoro or straight timer, with an "Add to calendar" link for Google Calendar reminders.

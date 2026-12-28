@@ -79,6 +79,9 @@ const digits = (ms) => {
   return sec < 3600 ? [p(Math.floor(sec / 60)), p(sec % 60), "minutes", "seconds"] : [p(Math.floor(sec / 3600)), p(Math.floor(sec / 60) % 60), "hours", "minutes"];
 };
 const daysText = (r) => (r.length === 7 ? "Every day" : r.length === 5 && !r.includes(0) && !r.includes(6) ? "Weekdays" : [1, 2, 3, 4, 5, 6, 0].filter((d) => r.includes(d)).map((d) => S.DAY_NAMES[d].slice(0, 3)).join(", "));
+const repeatText = (t) => (t.every === 2 ? `Every 2 weeks, ${daysText(t.repeat)}` : daysText(t.repeat));
+/** Instructions, shown line by line as they were written. */
+const detailsOf = (x) => (x.details ? `<span class="details">${esc(x.details)}</span>` : "");
 
 /* ---------- pieces ---------- */
 const ICONS = {
@@ -239,7 +242,7 @@ function targetAlert(t) {
 const alertNow = () => (state.welcomed && !ui.calm && ui.view !== "settings" ? S.dueTarget(state, now()) : null);
 function focusTarget(t) {
   const c = countdown(t), r = S.targetSteps(state, t.id, today()), all = r.done + r.open.length;
-  const row = ({ t: k, sub, day, times }) => `<li><button class="${areaClass(k.area)}" data-act="task" data-id="${esc(k.id)}" data-day="${day}"><span><strong>${esc(sub ? sub.title : k.title)}</strong><small>${[sub ? `Part of ${esc(k.title)}` : "", times === undefined ? fmt(sub?.date || day, { weekday: "short", day: "numeric", month: "short" }) : `${daysText(k.repeat)}, done ${plural(times, "time")}`].filter(Boolean).join(" · ")}</small></span></button></li>`;
+  const row = ({ t: k, sub, day, times }) => `<li><button class="${areaClass(k.area)}" data-act="task" data-id="${esc(k.id)}" data-day="${day}"><span><strong>${esc(sub ? sub.title : k.title)}</strong><small>${[sub ? `Part of ${esc(k.title)}` : "", times === undefined ? fmt(sub?.date || day, { weekday: "short", day: "numeric", month: "short" }) : `${repeatText(k)}, done ${plural(times, "time")}`].filter(Boolean).join(" · ")}</small></span></button></li>`;
   return `<div class="focus one"><header class="top">${round("focus-list", "left", "Back to Focus")}<h1>${esc(t.title)}</h1>${btn("target-edit", `${icon("edit")} Edit`, "small", `data-id="${esc(t.id)}"`)}</header>
     <div class="bigcount" role="timer" aria-label="${c.words}">${c.parts.map(([n, u]) => `<span><b>${n}</b>${u}</span>`).join("")}</div>
     <p class="soft">to go until ${targetDate(t)}</p>
@@ -288,17 +291,18 @@ function taskTotals(t, key) {
 function focusTask(t, a) {
   const day = a?.day || ui.focusDay || today(), mode = a?.mode || state.settings.mode, d = t ? S.dayState(state, day, t.id) : {};
   const shown = a ? spent(a) : mode === "pomo" ? (ui.lastTask === t.id && state.pomo.left) || state.settings.work * MIN : 0;
-  return `<div class="focus one"><header class="top">${round("focus-list", "left", "Back to today's tasks")}<h1>${esc(t?.title || a.name)}</h1>${t ? btn("edit", `${icon("edit")} Edit`, "small", `data-id="${esc(t.id)}" data-day="${day}"`) : ""}</header>
+  return `<div class="focus one"><header class="top">${round("focus-list", "left", "Back to today's tasks")}<h1${(t?.title || "").length > 30 ? ` class="lengthy"` : ""}>${esc(t?.title || a.name)}</h1>${t ? btn("edit", `${icon("edit")} Edit`, "small", `data-id="${esc(t.id)}" data-day="${day}"`) : ""}</header>
     <div class="stage">${digitsHtml(shown)}<p class="stage-note">${mode === "pomo" ? `left of round ${state.pomo.round}` : mode === "five" ? "left of your five minutes" : "this session"}</p></div>
     ${t ? `<div class="sums">${taskTotals(t, today()).map(([label, ms, k], i) => `<div class="${i ? "" : "first"}"><span>${label}</span><b data-total="${k}">${counter(ms)}</b></div>`).join("")}</div>
     <p class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${mins(t.mins * MIN)} planned</span>${t.start ? `<span>${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}</span>` : ""}${partOfTarget(t)}</p>
+    ${t.details ? `<p class="about">${detailsOf(t)}</p>` : ""}
     ${t.subs.length ? `<div class="card">${subsList(t, day, d)}</div>` : ""}` : ""}
     <div class="dock">${a ? `<div class="btns">${btn("pause", `${icon("pause")} Pause`)}${btn("end", "End", "dark")}</div>`
       : `${seg("mode", [["pomo", "Pomodoro"], ["straight", "Timer"]], mode, "Timer type")}<div class="btns">${btn("start", `${icon("play")} Start`, "dark", `data-id="${esc(t.id)}" data-day="${day}"`)}${btn("end", "End")}</div>`}</div>
   </div>`;
 }
 const partOfTarget = (t) => { const g = targetBy(t.target); return g && !g.reached ? `<span>Towards ${esc(g.title)}</span>` : ""; };
-const subsList = (t, day, d) => `<h2>Subtasks <span>${Math.round(100 / t.subs.length)}% each</span></h2><ul class="subs">${t.subs.map((x) => `<li><button data-act="sub" data-id="${esc(t.id)}" data-sub="${esc(x.id)}" data-day="${day}" aria-pressed="${!!d.subs?.includes(x.id)}"><i>${icon("check")}</i><span>${esc(x.title)}${x.date || x.start || (targetBy(x.target) && !targetBy(x.target).reached) ? `<small>${[targetBy(x.target) && !targetBy(x.target).reached && `Towards ${esc(targetBy(x.target).title)}`, x.date && (x.date === today() ? "Today" : fmt(x.date, { weekday: "short", day: "numeric", month: "short" })), x.start].filter(Boolean).join(", ")}</small>` : ""}</span></button></li>`).join("")}</ul>`;
+const subsList = (t, day, d) => `<h2>Subtasks <span>${Math.round(100 / t.subs.length)}% each</span></h2><ul class="subs ${t.subs.some((x) => x.details) ? "long" : ""}">${t.subs.map((x) => `<li><button data-act="sub" data-id="${esc(t.id)}" data-sub="${esc(x.id)}" data-day="${day}" aria-pressed="${!!d.subs?.includes(x.id)}"><i>${icon("check")}</i><span>${x.details ? `<b>${esc(x.title)}</b>${detailsOf(x)}` : esc(x.title)}${x.date || x.start || (targetBy(x.target) && !targetBy(x.target).reached) ? `<small>${[targetBy(x.target) && !targetBy(x.target).reached && `Towards ${esc(targetBy(x.target).title)}`, x.date && (x.date === today() ? "Today" : fmt(x.date, { weekday: "short", day: "numeric", month: "short" })), x.start].filter(Boolean).join(", ")}</small>` : ""}</span></button></li>`).join("")}</ul>`;
 
 /* ---------- distracted ---------- */
 function viewDistracted(a) {
@@ -481,7 +485,7 @@ const SHEETS = {
     <div class="btns">${btn("target-delete", "Delete this target instead", "quiet")}</div>`,
 
   attach: ({ id }) => {
-    const key = today(), line = (t, x) => { const other = x.target && x.target !== id && targetBy(x.target); return `<li><button data-act="attach" data-id="${esc(t.id)}" ${x === t ? "" : `data-sub="${esc(x.id)}"`} aria-pressed="${x.target === id}"><i>${icon("check")}</i><span>${esc(x.title)}<small>${[x === t ? (t.repeat ? daysText(t.repeat) : fmt(t.date, { weekday: "short", day: "numeric", month: "short" })) : "", other ? `Now attached to ${esc(other.title)}` : ""].filter(Boolean).join(" · ")}</small></span></button></li>`; };
+    const key = today(), line = (t, x) => { const other = x.target && x.target !== id && targetBy(x.target); return `<li><button data-act="attach" data-id="${esc(t.id)}" ${x === t ? "" : `data-sub="${esc(x.id)}"`} aria-pressed="${x.target === id}"><i>${icon("check")}</i><span>${esc(x.title)}<small>${[x === t ? (t.repeat ? repeatText(t) : fmt(t.date, { weekday: "short", day: "numeric", month: "short" })) : "", other ? `Now attached to ${esc(other.title)}` : ""].filter(Boolean).join(" · ")}</small></span></button></li>`; };
     const list = state.tasks.filter((t) => (t.repeat ? !(t.until && t.until <= key) : S.isOpen(S.dayState(state, t.date, t.id)) && !S.dayState(state, t.date, t.id).removed));
     return `<h1 id="sheet-title" tabindex="-1">Attach tasks <span>to ${esc(targetBy(id)?.title)}</span></h1><p>Attach a whole task, or only the subtasks that count.</p>
       ${list.length ? list.map((t) => `<ul class="subs attach">${line(t, t)}${t.target === id ? "" : t.subs.filter((x) => !S.dayState(state, t.date, t.id).subs?.includes(x.id)).map((x) => line(t, x)).join("")}</ul>`).join("") : `<p class="soft">You have no unfinished tasks to attach.</p>`}
@@ -530,7 +534,8 @@ const SHEETS = {
   task: ({ id, day }) => {
     const t = taskBy(id), d = S.dayState(state, day, id), used = S.trackedIn(state, t, "day", day, now()), live = state.active?.kind === "task" && state.active.ref === id;
     return `<h1 id="sheet-title" tabindex="-1">${esc(t.title)}</h1>
-      <div class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${t.start ? `${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}` : "Any time"}</span><span>${mins(used)} of ${mins(t.mins * MIN)}</span><span>${t.repeat ? daysText(t.repeat) + (t.until ? ` until ${fmt(S.addDays(t.until, -1), { day: "numeric", month: "short" })}` : "") : fmt(day, { weekday: "long", day: "numeric", month: "short" })}</span>${partOfTarget(t)}</div>
+      <div class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${t.start ? `${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}` : "Any time"}</span><span>${mins(used)} of ${mins(t.mins * MIN)}</span><span>${t.repeat ? repeatText(t) + (t.until ? ` until ${fmt(S.addDays(t.until, -1), { day: "numeric", month: "short" })}` : "") : fmt(day, { weekday: "long", day: "numeric", month: "short" })}</span>${partOfTarget(t)}</div>
+      ${t.details ? `<p class="about">${detailsOf(t)}</p>` : ""}
       ${t.subs.length ? subsList(t, day, d) : ""}
       <div class="btns">${d.done ? "" : btn("ask-done", "It's finished", "", `data-id="${esc(id)}" data-day="${day}"`)}${!d.done && (day === today() || S.subsDue(state, today()).some((x) => x.t === t)) ? (live ? btn("goto", "Open timer", "dark", 'data-v="focus"') : btn("start", `${icon("play")} Start`, "dark", `data-id="${esc(id)}" data-day="${day}"`)) : ""}</div>
       <div class="btns">${btn("edit", `${icon("edit")} Edit`, "", `data-id="${esc(id)}" data-day="${day}"`)}${S.isOpen(d) ? btn("stuck", "I'm stuck", "", `data-id="${esc(id)}" data-day="${day}"`) : ""}</div>
@@ -543,12 +548,14 @@ const SHEETS = {
     <div class="field"><span>Area of life</span>${chips("e-area", AREAS.map((a) => [a, a]), t.area, "Area of life")}</div>
     <div class="pair"><label>Start time <small>optional</small><input type="time" id="e-start" value="${t.start}"></label><label>Minutes needed<input type="number" inputmode="numeric" min="1" max="960" id="e-mins" value="${esc(t.mins)}"></label></div>
     <div class="field"><span>When</span>${seg("e-repeat", [["once", "Just this day"], ["weekly", "Repeats"]], t.repeat ? "weekly" : "once", "When")}
-      ${t.repeat ? `<div class="days" role="group" aria-label="Days it repeats">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button data-act="e-day" data-v="${d}" aria-pressed="${t.repeat.includes(d)}" aria-label="${S.DAY_NAMES[d]}">${S.DAY_NAMES[d].slice(0, 2)}</button>`).join("")}</div>` : `<label><input type="date" id="e-date" aria-label="Date" value="${t.date || ui.sheet.day}"></label>`}${id && t.repeat ? "<small>Changes apply to every day it repeats.</small>" : ""}
+      ${t.repeat ? `<div class="days" role="group" aria-label="Days it repeats">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button data-act="e-day" data-v="${d}" aria-pressed="${t.repeat.includes(d)}" aria-label="${S.DAY_NAMES[d]}">${S.DAY_NAMES[d].slice(0, 2)}</button>`).join("")}</div>` : `<label><input type="date" id="e-date" aria-label="Date" value="${t.date || ui.sheet.day}"></label>`}${t.repeat ? seg("e-every", [["1", "Every week"], ["2", "Every 2 weeks"]], t.every === 2 ? "2" : "1", "How often") : ""}${id && t.repeat ? "<small>Changes apply to every day it repeats.</small>" : ""}
       ${t.repeat ? `<label>Until <small>optional, the last day</small><input type="date" id="e-until" value="${t.until ? S.addDays(t.until, -1) : ""}"></label>` : ""}</div>
+    <label>Instructions <small>optional</small><textarea id="e-details" rows="${t.details ? 4 : 2}" maxlength="3000">${esc(t.details)}</textarea></label>
     ${targetSelect("e-target", t.target, "Part of a target", "None")}
     <div class="field"><span>Subtasks ${t.subs.length ? `<small>${Math.round(100 / t.subs.length)}% each</small>` : "<small>optional</small>"}</span>
       ${t.subs.map((x, i) => `<div class="subedit"><input id="e-sub-${i}" data-subi="${i}" maxlength="80" value="${esc(x.title)}" aria-label="Subtask ${i + 1}">${round("e-unsub", "close", `Remove subtask ${i + 1}`, `data-v="${i}"`)}</div>
-        ${x.own || x.date || x.start || x.target ? `<div class="pair subwhen">${t.repeat ? "" : `<label>Date<input type="date" id="e-subdate-${i}" value="${x.date || ""}"></label>`}<label>Time<input type="time" id="e-substart-${i}" value="${x.start || ""}"></label>${targetSelect(`e-subtarget-${i}`, x.target, "Target", "Same as the task")}</div>` : `<button class="btn quiet subset" data-act="e-own" data-v="${i}">Set its own ${[t.repeat ? "" : "date", "time", S.openTargets(state).length ? "target" : ""].filter(Boolean).join(", ").replace(/, (?=\w+$)/, " and ")}</button>`}`).join("")}
+        ${x.own || x.details ? `<label class="subwhen">Instructions<textarea id="e-subdetails-${i}" rows="4" maxlength="3000">${esc(x.details)}</textarea></label>` : ""}
+        ${x.own || x.date || x.start || x.target ? `<div class="pair subwhen">${t.repeat ? "" : `<label>Date<input type="date" id="e-subdate-${i}" value="${x.date || ""}"></label>`}<label>Time<input type="time" id="e-substart-${i}" value="${x.start || ""}"></label>${targetSelect(`e-subtarget-${i}`, x.target, "Target", "Same as the task")}</div>` : `<button class="btn quiet subset" data-act="e-own" data-v="${i}">Set its own ${[t.repeat ? "" : "date", "time", S.openTargets(state).length ? "target" : "", x.details ? "" : "instructions"].filter(Boolean).join(", ").replace(/, (?=\w+$)/, " and ")}</button>`}`).join("")}
       ${t.subs.length ? `<small>Anything you leave empty follows the main task.</small>` : ""}
       ${btn("e-sub", "Add a subtask", "small")}</div>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
@@ -785,8 +792,9 @@ function readDraft() {
   Object.assign(t, { title: val("e-title"), start: val("e-start"), mins: val("e-mins") });
   if ($("#e-date")) t.date = val("e-date");
   if ($("#e-until")) t.until = val("e-until") ? S.addDays(val("e-until"), 1) : null;
+  t.details = $("#e-details").value.trim();
   if ($("#e-target")) t.target = val("e-target") || null;
-  sheetEl.querySelectorAll("[data-subi]").forEach((i) => { const x = t.subs[i.dataset.subi], n = i.dataset.subi; x.title = i.value.trim(); if ($(`#e-substart-${n}`)) x.start = val(`e-substart-${n}`); if ($(`#e-subdate-${n}`)) x.date = val(`e-subdate-${n}`); if ($(`#e-subtarget-${n}`)) x.target = val(`e-subtarget-${n}`) || null; });
+  sheetEl.querySelectorAll("[data-subi]").forEach((i) => { const x = t.subs[i.dataset.subi], n = i.dataset.subi; x.title = i.value.trim(); if ($(`#e-subdetails-${n}`)) x.details = $(`#e-subdetails-${n}`).value.trim(); if ($(`#e-substart-${n}`)) x.start = val(`e-substart-${n}`); if ($(`#e-subdate-${n}`)) x.date = val(`e-subdate-${n}`); if ($(`#e-subtarget-${n}`)) x.target = val(`e-subtarget-${n}`) || null; });
   return t;
 }
 function edit(id, day, addSub, target = null) {
@@ -878,6 +886,7 @@ const ACTIONS = {
 
   "e-area": (d) => { readDraft().area = d.v; drawSheet(); },
   "e-repeat": (d) => { const t = readDraft(); t.repeat = d.v === "weekly" ? [S.weekday(t.date || ui.sheet.day)] : null; if (!t.repeat) t.date ||= ui.sheet.day; drawSheet(); },
+  "e-every": (d) => { readDraft().every = +d.v; drawSheet(); },
   "e-day": (d) => { const t = readDraft(), n = +d.v; t.repeat = t.repeat.includes(n) ? t.repeat.filter((x) => x !== n) : [...t.repeat, n]; drawSheet(); },
   "e-sub": () => { const t = readDraft(); t.subs.push({ id: S.uid(), title: "" }); drawSheet(); $(`#e-sub-${t.subs.length - 1}`).focus(); },
   "e-own": (d) => { readDraft().subs[+d.v].own = true; drawSheet(); $(`#e-subdate-${d.v}`)?.focus(); },
@@ -886,7 +895,7 @@ const ACTIONS = {
     const t = readDraft(), { id, day } = ui.sheet, m = Math.round(+t.mins);
     const error = !t.title ? "Give the task a name." : !(m >= 1 && m <= 960) ? "Enter how many minutes it needs, from 1 to 960." : t.repeat && !t.repeat.length ? "Choose at least one day." : t.repeat && t.until && t.until <= (id && taskBy(id).repeat ? taskBy(id).from : day) ? "Until needs to be after the day it starts." : !t.repeat && !t.date ? "Choose a date." : "";
     if (error) { ui.sheet.error = error; drawSheet(); $(".error").scrollIntoView({ block: "center" }); return; }
-    const clean = { title: t.title, area: t.area, start: t.start, mins: m, repeat: t.repeat, date: t.repeat ? null : t.date, until: (t.repeat && t.until) || null, target: t.target || null, subs: t.subs.filter((x) => x.title).map((x) => ({ id: x.id, title: x.title, target: x.target && x.target !== t.target ? x.target : null, start: x.start || "", date: !t.repeat && x.date && x.date !== t.date ? x.date : null })) };
+    const clean = { title: t.title, details: t.details || "", every: t.repeat && t.every === 2 ? 2 : 1, area: t.area, start: t.start, mins: m, repeat: t.repeat, date: t.repeat ? null : t.date, until: (t.repeat && t.until) || null, target: t.target || null, subs: t.subs.filter((x) => x.title).map((x) => ({ id: x.id, title: x.title, details: x.details || "", target: x.target && x.target !== t.target ? x.target : null, start: x.start || "", date: !t.repeat && x.date && x.date !== t.date ? x.date : null })) };
     const saved = id ? S.editTask(state, id, day, clean) : null;
     if (!id) state.tasks.push({ id: S.uid(), ...clean, from: clean.repeat ? day : clean.date });
     if (!t.repeat && ui.view === "today") ui.day = t.date;

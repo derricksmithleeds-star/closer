@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as S from "../js/store.js";
 import { createSync, newKey, sheetScript } from "../js/sync.js";
-import { readTime, readDays, takeRows, addPage } from "../js/rows.js";
+import { readTime, readDays, readRepeat, readSubs, takeRows, addPage } from "../js/rows.js";
 import { fakeSheet } from "./fake-sheet.js";
 
 const URL_ = "https://script.google.com/macros/s/AKfy-cb_1/exec", KEY = newKey(), TODAY = S.dateKey(Date.now()), day = (n) => S.addDays(TODAY, n);
@@ -36,8 +36,8 @@ test("rows with a mistake say what to fix, and nothing is guessed", () => {
   const same = takeRows(s, [{ ...row({ ...good, Area: "" }), status: "To fix: Choose an Area." }], now); // no need to write the same words again
   assert.deepEqual([same.marks.length, same.wrong], [0, 1]);
   const r = takeRows(s, [row({ ...good, "Repeat on": "Mon, Wed", Until: "2027-01-31", Date: "", "Start time": "7.30", Minutes: "", Subtasks: "Warm up, Run", Target: "race " }, "a"), row({ Type: "Target", Name: "Race", Area: "Health", Date: "2027-02-01" }, "b")], now);
-  assert.deepEqual(r.tasks[0], { id: "a", title: "Run", area: "Health", mins: 30, start: "07:30", repeat: [1, 3], date: null, from: "2026-12-28", until: "2027-02-01", target: "b",
-    subs: ["Warm up", "Run"].map((title, i) => ({ id: "a-" + i, title, start: "", date: null, target: null })) });
+  assert.deepEqual(r.tasks[0], { id: "a", title: "Run", details: "", area: "Health", mins: 30, start: "07:30", repeat: [1, 3], every: 1, date: null, from: "2026-12-28", until: "2027-02-01", target: "b",
+    subs: ["Warm up", "Run"].map((title, i) => ({ id: "a-" + i, title, details: "", start: "", date: null, target: null })) });
   assert.deepEqual(S.normalise(structuredClone({ ...s, tasks: r.tasks, targets: r.targets })).tasks, r.tasks);
 });
 
@@ -85,4 +85,19 @@ test("a Sheet that still has the old script keeps working, and Closer knows it c
   const sheet = fakeSheet(KEY, old), a = device(sheet), b = device(sheet); await a.join(); await b.join();
   a.state.labels.push({ id: "l", name: "Sam", about: "other", notes: [] }); await a.sync.now(); await b.sync.now();
   assert.equal(b.state.labels.length, 1); assert.equal(a.sync.canAdd, false); assert.equal(page(sheet), undefined);
+});
+
+test("a programme keeps its instructions word for word, and every other week stays in step", () => {
+  assert.deepEqual(readSubs("🎨 GET READY (2 minutes)\nOpen the tins, slowly.\nRest; then, again.\n\nPAINT\n\nFINISH\nWell done."),
+    [{ title: "🎨 GET READY (2 minutes)", details: "Open the tins, slowly.\nRest; then, again." }, { title: "PAINT", details: "" }, { title: "FINISH", details: "Well done." }]);
+  assert.deepEqual([readRepeat("Weekly on Monday"), readRepeat("Every 2 weeks on Saturday"), readRepeat("Does not repeat"), readRepeat("fortnightly", "2027-01-09"), readRepeat("Every 2 weeks on")],
+    [{ every: 1, days: [1] }, { every: 2, days: [6] }, { every: 1 }, { every: 2, days: [6] }, { every: 2, days: null }]);
+  const run = (Date_, Until, today) => {
+    const now = S.atTime(today, "12:00"), s = S.blank(now), r = takeRows(s, [{ id: "a", status: "", was: "", cells: { Name: "Paint the fence\nBring a brush.", Area: "Health", Date: Date_, Until, "Repeat on": "Every 2 weeks on Saturday" } }], now);
+    const t = S.normalise(structuredClone({ ...s, tasks: r.tasks })).tasks[0]; assert.deepEqual([t.title, t.details, t.every], ["Paint the fence", "Bring a brush.", 2]);
+    return ["month", "month", "month"].flatMap((k, i) => S.rangeDays(k, ["2027-01-01", "2027-02-01", "2027-03-01"][i])).filter((k) => S.occursOn(t, k));
+  };
+  assert.deepEqual(run("2027-01-09", "2027-03-20", "2026-12-28"), ["2027-01-09", "2027-01-23", "2027-02-06", "2027-02-20", "2027-03-06", "2027-03-20"]);
+  assert.deepEqual(run("2027-01-16", "2027-03-13", "2026-12-28"), ["2027-01-16", "2027-01-30", "2027-02-13", "2027-02-27", "2027-03-13"]);
+  assert.deepEqual(run("2027-01-09", "2027-03-20", "2027-01-25"), ["2027-02-06", "2027-02-20", "2027-03-06", "2027-03-20"]); // added late: same Saturdays
 });

@@ -234,3 +234,7 @@ dialog[open]{animation:up .25s ease-out}@keyframes up{from{transform:translateY(
 @media(min-width:900px){.alert{padding-bottom:26px}}
 .reasons{display:grid;gap:12px;margin-top:8px}.reasons li{display:grid;grid-template-columns:1fr auto;gap:5px 12px}.reasons i{grid-column:1/-1;height:8px;border-radius:0 4px 4px 0;background:var(--orange)}.card .sums{margin:10px 0}.card .sums div{background:rgba(27,24,21,.06)}.card h3{margin-top:14px}
 .big-step{font-size:21px;line-height:1.4}
+.details{display:block;white-space:pre-line;font-size:16px;line-height:1.45;overflow-wrap:anywhere}.about{margin:0 0 14px}
+.subs.long li+li{border-top:1px solid var(--line)}.subs.long button{align-items:flex-start;padding:14px 10px}.subs.long b{display:block;font-weight:600;line-height:1.35;margin-bottom:4px}.subs.long small{margin-top:6px}
+.field>.seg+small{margin-top:0}.sheet-in textarea{word-break:normal;line-height:1.4}
+.one .top h1.lengthy{font-size:23px;line-height:1.2;text-wrap:pretty;padding-top:9px}

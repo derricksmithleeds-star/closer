@@ -61,11 +61,11 @@ export function normalise(raw) {
   if (Array.isArray(raw.targets)) s.targets = list(raw.targets).filter((t) => t.id && t.title && AREAS.includes(t.area) && isKey(t.date))
     .map((t) => ({ id: String(t.id), title: String(t.title), area: t.area, date: t.date, time: isTime(t.time) ? t.time : "", reached: t.reached > 0 ? +t.reached : null,
       moves: list(t.moves).filter((m) => m.id && m.at > 0).map((m) => ({ id: String(m.id), at: +m.at, from: String(m.from || ""), reason: String(m.reason || "") })) }));
-  const linked = (x) => ("target" in x ? { target: x.target ? String(x.target) : null } : {});
+  const linked = (x) => ({ ...("target" in x ? { target: x.target ? String(x.target) : null } : {}), ...("details" in x ? { details: String(x.details || "") } : {}) });
   s.tasks = list(raw.tasks).filter((t) => t.id && t.title && AREAS.includes(t.area) && t.mins > 0).map((t) => ({
     id: String(t.id), ...(t.root ? { root: String(t.root) } : {}), ...linked(t), title: String(t.title), area: t.area, mins: +t.mins,
     start: isTime(t.start) ? t.start : "",
-    repeat: Array.isArray(t.repeat) ? t.repeat.filter((d) => d >= 0 && d <= 6) : null,
+    repeat: Array.isArray(t.repeat) ? t.repeat.filter((d) => d >= 0 && d <= 6) : null, ...("every" in t ? { every: +t.every === 2 ? 2 : 1 } : {}),
     date: isKey(t.date) ? t.date : null, from: isKey(t.from) ? t.from : s.createdOn, until: isKey(t.until) ? t.until : null,
     // A subtask follows its task unless it has its own date or time. Left out when absent, so data from an older version can be told apart.
     subs: list(t.subs).map((x) => ({ id: String(x.id), title: String(x.title), ...linked(x), ...("start" in x ? { start: isTime(x.start) ? x.start : "" } : {}), ...("date" in x ? { date: isKey(x.date) ? x.date : null } : {}) })),
@@ -82,7 +82,9 @@ export function normalise(raw) {
 }
 
 /* ---------- tasks ---------- */
-export const occursOn = (t, key) => (t.repeat ? t.repeat.includes(weekday(key)) && key >= t.from && (!t.until || key < t.until) : t.date === key);
+/** `every: 2` means every other week, counted from the week of the first day. */
+const weeksApart = (a, b) => Math.round((atTime(weekStart(b), "12:00") - atTime(weekStart(a), "12:00")) / (7 * 24 * 60 * MIN));
+export const occursOn = (t, key) => (t.repeat ? t.repeat.includes(weekday(key)) && key >= t.from && (!t.until || key < t.until) && (t.every !== 2 || weeksApart(t.from, key) % 2 === 0) : t.date === key);
 export const dayState = (s, key, id) => s.days[key]?.[id] || {};
 export const tasksOn = (s, key) => s.tasks.filter((t) => occursOn(t, key) && !dayState(s, key, t.id).removed)
   .sort((a, b) => (a.start || "99").localeCompare(b.start || "99"));
@@ -199,7 +201,7 @@ export function targetSteps(s, id, key) {
     if (t.repeat) {
       if (t.until && t.until <= key) continue;
       let day = key > t.from ? key : t.from;
-      for (let i = 0; i < 8 && !(occursOn(t, day) && isOpen(dayState(s, day, t.id))); i++) day = addDays(day, 1);
+      for (let i = 0; i < 15 && !(occursOn(t, day) && isOpen(dayState(s, day, t.id))); i++) day = addDays(day, 1);
       const times = (f) => Object.values(s.days).reduce((n, d) => n + copies.filter((x) => d[x.id] && f(d[x.id])).length, 0);
       if (whole) r.repeats.push({ t, day, times: times((d) => d.done) });
       for (const sub of subs) r.repeats.push({ t, sub, day, times: times((d) => d.done || d.subs?.includes(sub.id)) });
@@ -352,7 +354,7 @@ export function calendarLink(t, key, zone = Intl.DateTimeFormat().resolvedOption
     p.set("dates", `${stamp(a)}/${stamp(a + t.mins * MIN)}`);
     if (zone) p.set("ctz", zone);
   } else p.set("dates", `${key}/${addDays(key, 1)}`.replaceAll("-", ""));
-  if (t.repeat) p.set("recur", "RRULE:FREQ=WEEKLY;BYDAY=" + t.repeat.map((d) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][d]).join(",") + (t.until ? `;UNTIL=${addDays(t.until, -1).replaceAll("-", "")}T235959Z` : ""));
+  if (t.repeat) p.set("recur", "RRULE:FREQ=WEEKLY;" + (t.every === 2 ? "INTERVAL=2;WKST=MO;" : "") + "BYDAY=" + t.repeat.map((d) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][d]).join(",") + (t.until ? `;UNTIL=${addDays(t.until, -1).replaceAll("-", "")}T235959Z` : ""));
   if (t.subs.length) p.set("details", t.subs.map((x) => "• " + [x.title, x.date, x.start].filter(Boolean).join(", ")).join("\n"));
   return "https://calendar.google.com/calendar/render?" + p;
 }
