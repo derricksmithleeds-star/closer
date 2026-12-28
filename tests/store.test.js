@@ -120,3 +120,14 @@ test("every message has a verse with a reference, and every stuck path ends in a
   for (const n of Object.values(STUCK)) n.options ? n.options.forEach(([, to]) => assert.ok(STUCK[to], to)) : assert.ok(n.say && n.act && THEMES[n.theme] && GO_LABELS[n.go]);
   for (const [, theme] of REVIEW_REASONS) assert.ok(THEMES[theme]);
 });
+
+test("distractions count from the first second, with how many times each one came", () => {
+  const s = make(), sam = { id: "l", name: "Sam" }, t0 = at("09:00");
+  S.startLabel(s, sam, t0); S.closeActive(s, t0 + 1000, { back: true });
+  S.startLabel(s, sam, t0 + 60000); S.startLabel(s, { id: "m", name: "Football" }, t0 + 63000); // straight from one to another
+  const r = S.daySummary(s, DAY, t0 + 70000);
+  assert.equal(r.lost, 11000); assert.equal(r.times, 3);
+  assert.deepEqual(r.labels.l, { name: "Sam", ms: 4000, times: 2 });
+  assert.equal(r.labels.m.ms, 7000);
+  assert.equal(sums(r), r.total);
+});

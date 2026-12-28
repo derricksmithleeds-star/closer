@@ -172,3 +172,14 @@ dialog[open]{animation:up .25s ease-out}@keyframes up{from{transform:translateY(
 @media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 .focus>.btns{margin:0 0 12px}.focus>.seg{margin-bottom:12px}.focus>.verse+.btns{margin-top:12px}.tag{white-space:nowrap}.tile .row{flex-wrap:wrap}.tile .row:first-child{flex-wrap:nowrap}
 .steps{margin:0;padding-left:24px;display:grid;gap:14px}.steps li::marker{font-weight:700}.steps .btn{display:flex;margin-top:10px}.note .error,.card .error{color:#a02413}
+.lost{padding:20px;border-radius:var(--r);background:linear-gradient(150deg,#6b4322,#1b1510 70%);color:#fff;margin-bottom:12px}
+.lost h2{font-size:16px}.total{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:6px 0 10px}
+.total b{font-size:clamp(56px,18vw,76px);font-weight:300;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.total span{text-align:right;font-size:14px;line-height:1.35}
+.lost li button{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;border-top:1px solid rgba(255,255,255,.18)}.lost li button:disabled{opacity:1}
+.lost i{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.14);flex:none}.lost i:empty{display:none}.lost i svg{width:18px;height:18px}
+.lost li span{flex:1;font-weight:600;overflow-wrap:anywhere}.lost small{display:block;margin:0;color:#e2d8ce}.lost li b{font-size:20px;font-weight:500;font-variant-numeric:tabular-nums}
+.lost .on i{background:var(--yellow);color:var(--ink)}.lost :focus-visible{outline-color:#fff}
+.night .lost{background:rgba(255,255,255,.1);margin-top:12px}.night .lost .btns{display:none}
+.sum{display:flex;align-items:baseline;gap:10px;margin:-6px 0 18px;font-size:18px}.sum b{font-size:26px;font-weight:500;font-variant-numeric:tabular-nums}
+.pair.three{grid-template-columns:1.4fr 1fr 1fr}.pair.three input{padding-inline:12px}
+.log header .btn{display:inline-flex;width:auto;border:0;min-height:44px}

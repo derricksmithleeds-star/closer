@@ -124,7 +124,8 @@ export function overdue(s, key, now) {
 export function closeActive(s, now, extra = {}) {
   const a = s.active;
   s.active = null;
-  if (!a || now - a.start < 5000) return null; // ignore accidental taps
+  // Every second of a distraction counts. Only a task or break under five seconds is taken as a slip of the thumb.
+  if (!a || now <= a.start || (a.kind !== "label" && now - a.start < 5000)) return null;
   const e = { id: uid(), kind: a.kind, ref: a.ref || "", name: a.name || "Break", area: a.area || null, start: a.start, end: now, ...extra };
   s.entries.push(e);
   return e;
@@ -193,7 +194,7 @@ export function wakingWindows(settings, key) {
  */
 export function daySummary(s, key, now) {
   const from = atTime(key), to = atTime(addDays(key, 1)), wake = wakingWindows(s.settings, key);
-  const r = { key, areas: Object.fromEntries(AREAS.map((a) => [a, 0])), labels: {}, rest: 0, lost: 0, good: 0, back: 0, ahead: 0, total: 0, open: 0 };
+  const r = { key, areas: Object.fromEntries(AREAS.map((a) => [a, 0])), labels: {}, rest: 0, lost: 0, times: 0, good: 0, back: 0, ahead: 0, total: 0, open: 0 };
   let recorded = 0, outside = 0;
   for (const e of allEntries(s, now)) {
     const a = Math.max(e.start, from), b = Math.min(e.end, to), ms = b - a;
@@ -203,8 +204,9 @@ export function daySummary(s, key, now) {
     if (e.kind === "break") r.rest += ms;
     else if (e.kind === "label") {
       const id = e.ref || e.name;
-      r.labels[id] ??= { name: s.labels.find((l) => l.id === e.ref)?.name || e.name, ms: 0 };
+      r.labels[id] ??= { name: s.labels.find((l) => l.id === e.ref)?.name || e.name, ms: 0, times: 0 };
       r.labels[id].ms += ms; r.lost += ms;
+      if (e.start >= from) { r.labels[id].times++; r.times++; }
     } else if (e.area) { r.areas[e.area] += ms; r.good += ms; }
     if (e.kind === "label" && e.back && e.end > from && e.end <= to) r.back++;
   }
@@ -224,12 +226,12 @@ export const firstDay = (s) => s.entries.reduce((k, e) => (dateKey(e.start) < k 
 export function rangeSummary(s, kind, key, now) {
   const today = dateKey(now), first = firstDay(s);
   const days = rangeDays(kind, key).map((k) => ({ ...daySummary(s, k, now), counts: k >= first && k <= today }));
-  const r = { days, areas: Object.fromEntries(AREAS.map((a) => [a, 0])), plannedBy: Object.fromEntries(AREAS.map((a) => [a, 0])), labels: {}, rest: 0, lost: 0, good: 0, back: 0, open: 0, ahead: 0, total: 0, planned: 0, done: 0 };
+  const r = { days, areas: Object.fromEntries(AREAS.map((a) => [a, 0])), plannedBy: Object.fromEntries(AREAS.map((a) => [a, 0])), labels: {}, rest: 0, lost: 0, times: 0, good: 0, back: 0, open: 0, ahead: 0, total: 0, planned: 0, done: 0 };
   for (const d of days) {
     if (!d.counts) continue;
-    for (const f of ["rest", "lost", "good", "back", "open", "planned", "done"]) r[f] += d[f];
+    for (const f of ["rest", "lost", "times", "good", "back", "open", "planned", "done"]) r[f] += d[f];
     for (const a of AREAS) { r.areas[a] += d.areas[a]; r.plannedBy[a] += d.plannedBy[a]; }
-    for (const [id, l] of Object.entries(d.labels)) { r.labels[id] ??= { name: l.name, ms: 0 }; r.labels[id].ms += l.ms; }
+    for (const [id, l] of Object.entries(d.labels)) { r.labels[id] ??= { name: l.name, ms: 0, times: 0 }; r.labels[id].ms += l.ms; r.labels[id].times += l.times; }
     if (kind === "day") r.ahead += d.ahead;
     r.total += d.total - (kind === "day" ? 0 : d.ahead);
   }

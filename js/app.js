@@ -57,6 +57,15 @@ const mins = (ms) => {
   if (m < 60) return `${m} min`;
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
 };
+/** Distractions are always shown to the second. */
+const exact = (ms) => {
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return [h && `${h} h`, m && `${m} min`, (s % 60 || s < 60) && `${s % 60} sec`].filter(Boolean).join(" ");
+};
+const counter = (ms) => {
+  const s = Math.floor(ms / 1000), p = (n) => String(n).padStart(2, "0"), h = Math.floor(s / 3600);
+  return h ? `${h}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}` : `${Math.floor(s / 60)}:${p(s % 60)}`;
+};
 const share = (ms, total) => (total ? (ms / total) * 100 : 0);
 const pct = (ms, total) => { const p = share(ms, total); return p > 0 && p < 1 ? "<1%" : `${Math.round(p)}%`; };
 const fmt = (key, o) => new Date(S.atTime(key, "12:00")).toLocaleDateString("en-GB", o);
@@ -88,6 +97,20 @@ const pickVerse = (theme, n) => VERSES[THEMES[theme][n % THEMES[theme].length]];
 const verseCard = (v) => `<figure class="verse"><blockquote>${/^[a-z]/.test(v.text) ? "…" : ""}${esc(v.text)}</blockquote><figcaption>${esc(v.ref)} <span>World English Bible</span></figcaption></figure>`;
 const taskBy = (id) => state.tasks.find((t) => t.id === id);
 const labelBy = (id) => state.labels.find((l) => l.id === id);
+
+/* ---------- the running total of distractions ---------- */
+function lostRows(r, isToday) {
+  const seen = Object.entries(r.labels).map(([id, l]) => ({ id, ...l })), rest = isToday ? state.labels.filter((l) => !r.labels[l.id]).map((l) => ({ id: l.id, name: l.name, ms: 0, times: 0 })) : [];
+  return [...seen.sort((a, b) => b.ms - a.ms), ...rest.slice(0, Math.max(0, 6 - seen.length))];
+}
+function lostCard(key) {
+  const isToday = key === today(), r = S.daySummary(state, key, now()), rows = lostRows(r, isToday), live = isToday && state.active?.kind === "label" ? state.active.ref : null;
+  if (!isToday && !rows.length) return "";
+  return `<section class="lost" aria-label="Distractions"><h2>Distracted ${isToday ? "today" : dayName(key).toLowerCase() === "yesterday" ? "yesterday" : `on ${fmt(key, { weekday: "long" })}`}</h2>
+    <p class="total"><b ${isToday ? "data-lost" : ""}>${counter(r.lost)}</b><span>${plural(r.times, "time")}<br>${pct(r.lost, r.total)} of your day</span></p>
+    ${rows.length ? `<ul>${rows.map((l) => { const on = l.id === live, can = isToday && labelBy(l.id); return `<li><button ${can ? `data-act="${on ? "goto" : "label-start"}" data-v="focus" data-id="${esc(l.id)}"` : "disabled"} class="${on ? "on" : ""}" ${can ? `aria-label="${esc(l.name)}, ${exact(l.ms)}, ${plural(l.times, "time")}. ${on ? "Running" : "Start timing"}"` : ""}><i aria-hidden="true">${can ? icon(on ? "focus" : "play") : ""}</i><span>${esc(l.name)}<small>${on ? "Running now" : l.times ? plural(l.times, "time") : "Not yet today"}</small></span><b ${isToday ? `data-lost-id="${esc(l.id)}"` : ""}>${counter(l.ms)}</b></button></li>`; }).join("")}</ul>` : ""}
+    ${isToday ? `<div class="btns">${live ? btn("back", "I'm back", "white") : btn(state.labels.length ? "distracted" : "label-new", state.labels.length ? "Something else" : "Name a distraction", "glass")}</div>` : ""}</section>`;
+}
 
 /* ---------- today ---------- */
 function taskCard(t, key) {
@@ -129,6 +152,7 @@ function viewToday() {
     ${state.example ? `<div class="note"><p>You're looking at made-up example data.</p>${btn("clear-example", "Clear it and start mine", "small")}</div>` : ""}
     ${sync.on && sync.problem ? `<div class="note"><p>Not saved to your Sheet yet. It's safe on this device.</p>${btn("goto", "See why", "small", 'data-v="settings"')}</div>` : ""}
     ${activeStrip()}
+    ${key <= today() ? lostCard(key) : ""}
     <div class="tiles">
       <div class="tile orange"><span class="row"><span>${dayName(key)}</span>${icon("today")}</span><strong>${fmt(key, { weekday: "short", day: "numeric", month: "long" })}</strong><span class="row"><span class="tag">${r.done} of ${r.planned} done</span><span>${plan ? mins(plan) : ""}</span></span></div>
       <button class="tile yellow" data-act="goto" data-v="progress"><span class="row"><span>What matters</span>${icon("sun")}</span><strong class="big">${pct(r.good, r.total)}</strong><span class="row"><span class="tag">${mins(r.good)} of your day</span></span></button>
@@ -151,8 +175,8 @@ function nearlyOver() {
 }
 function activeStrip() {
   const a = state.active;
-  if (!a) return "";
-  const what = a.kind === "label" ? `On your mind: ${a.name}` : a.kind === "break" ? "On a break" : a.name;
+  if (!a || a.kind === "label") return ""; // a distraction shows in the running total instead
+  const what = a.kind === "break" ? "On a break" : a.name;
   return `<button class="live ${a.kind}" data-act="goto" data-v="focus"><span>${esc(what)}</span><b data-live></b></button>`;
 }
 
@@ -197,10 +221,12 @@ function viewDistracted(a) {
   const n = ui.nudge + ui.verse + Math.floor(a.start / 1000), m = lines[n % lines.length];
   return `<div class="away"><header class="top"><h1>${esc(a.name)} <span>has had your attention for</span></h1></header>
     ${digitsHtml(now() - a.start)}
+    <p class="sum">Distracted today <b data-lost>${counter(S.daySummary(state, today(), now()).lost)}</b></p>
     <p class="say">${m.say}</p>
     ${verseCard(pickVerse(about, n))}
     <div class="do"><h2>One small thing</h2><p>${m.act}</p></div>
     <div class="btns">${btn("another", "Another verse", "glass")}${btn("back", "I'm back", "white")}</div>
+    ${lostCard(today())}
     <p class="fine">A new verse comes every five minutes while this is open. The time is being recorded, not judged.</p>
   </div>`;
 }
@@ -220,12 +246,12 @@ function viewProgress() {
       <div class="stepper">${round("range-to", "left", "Earlier", `data-v="${step(-1)}"`)}<strong>${title}</strong>${round("range-to", "right", "Later", `data-v="${step(1)}" ${step(1) > today() && kind === "day" || days.at(-1).key >= today() ? "disabled" : ""}`)}</div></div>
     ${live.length ? `<div class="tiles">
       <div class="tile yellow"><span class="row"><span>What matters</span>${icon("sun")}</span><strong class="big">${pct(r.good, r.total)}</strong><span class="row"><span class="tag">${mins(r.good)}</span></span></div>
-      <div class="tile dark"><span class="row"><span>Distracted</span>${icon("distracted")}</span><strong class="big">${pct(r.lost, r.total)}</strong><span class="row"><span class="tag">${mins(r.lost)}</span></span></div>
+      <div class="tile dark"><span class="row"><span>Distracted</span>${icon("distracted")}</span><strong class="big">${pct(r.lost, r.total)}</strong><span class="row"><span class="tag">${exact(r.lost)}</span></span></div>
     </div>
     <div class="charts">
       <section class="card"><h2>Share of your waking ${kind === "day" ? "day" : "hours"} <span>${mins(r.total)}</span></h2>
         <div class="stack" aria-hidden="true">${rows.filter((x) => x[2] > 0).map(([n, c, ms]) => `<i class="${c}" style="flex-grow:${ms}" title="${esc(n)}: ${pct(ms, r.total)}"></i>`).join("")}</div>
-        <table class="shares"><thead class="sr"><tr><th>What</th><th>Time</th><th>Share</th></tr></thead><tbody>${rows.filter((x, i) => i < 4 || x[2] > 0).map(([n, c, ms]) => `<tr><th scope="row"><i class="dot ${c}"></i>${esc(n)}</th><td>${mins(ms)}</td><td><b>${pct(ms, r.total)}</b></td></tr>`).join("")}</tbody></table></section>
+        <table class="shares"><thead class="sr"><tr><th>What</th><th>Time</th><th>Share</th></tr></thead><tbody>${rows.filter((x, i) => i < 4 || x[2] > 0).map(([n, c, ms]) => `<tr><th scope="row"><i class="dot ${c}"></i>${esc(n)}</th><td>${c === "a-lost" ? exact(ms) : mins(ms)}</td><td><b>${pct(ms, r.total)}</b></td></tr>`).join("")}</tbody></table></section>
       ${kind === "day" ? "" : columns(days, noun) + doneChart(days, r)}
       ${planChart(r)}
       <section class="card"><h2>Times you came back <span>this ${noun}</span></h2>${kind === "day" ? `<p class="hero">${r.back}</p><p class="soft">${r.back ? "Each one is a distraction you noticed and left." : "Tap I'm back after a distraction and it counts here."}</p>` : simpleBars(days, "back", "came back", r.back)}</section>
@@ -258,7 +284,7 @@ function planChart(r) {
 function dayLog(key) {
   const a = S.atTime(key), b = S.atTime(S.addDays(key, 1)), list = state.entries.filter((e) => e.end > a && e.start < b).sort((x, y) => x.start - y.start);
   return `<section class="card log"><header class="row"><h2>Time log</h2>${key <= today() ? btn("log", "Add time", "small dark", `data-day="${key}"`) : ""}</header>
-    ${list.length ? `<ul>${list.map((e) => `<li><button data-act="log" data-id="${esc(e.id)}" data-day="${key}"><i class="dot ${e.kind === "label" ? "a-lost" : e.kind === "break" ? "a-rest" : areaClass(e.area || "Health")}"></i><span>${esc(entryName(e))}</span><time>${S.clock(e.start)} to ${S.clock(e.end)}</time><b>${mins(e.end - e.start)}</b></button></li>`).join("")}</ul>` : `<p class="soft">Nothing recorded yet. You can add time you've already spent.</p>`}</section>`;
+    ${list.length ? `<ul>${list.map((e) => `<li><button data-act="log" data-id="${esc(e.id)}" data-day="${key}"><i class="dot ${e.kind === "label" ? "a-lost" : e.kind === "break" ? "a-rest" : areaClass(e.area || "Health")}"></i><span>${esc(entryName(e))}</span><time>${S.clock(e.start)} to ${S.clock(e.end)}</time><b>${e.kind === "label" ? exact(e.end - e.start) : mins(e.end - e.start)}</b></button></li>`).join("")}</ul>` : `<p class="soft">Nothing recorded yet. You can add time you've already spent.</p>`}</section>`;
 }
 const entryName = (e) => (e.kind === "label" && labelBy(e.ref)?.name) || e.name;
 
@@ -300,7 +326,7 @@ const SHEETS = {
     <div class="btns">${btn("sync-connect", busy ? "Connecting…" : "Connect", "dark", busy ? "disabled" : "")}</div>
     <p class="soft">Your Sheet stays private to your Google account. "Anyone" only lets Closer knock on the door, and the secret key inside the script is what opens it. Don't share the script or the address.</p>`,
 
-  join: ({ code, error, busy }) => `<h1 id="sheet-title" tabindex="-1">Use your connection code</h1><p>On the device that's already connected, open Settings and choose <b>Connect another device</b> to copy the code.</p>
+  join: ({ code, error, busy }) => `<h1 id="sheet-title" tabindex="-1">Use your connection code</h1><p>The code comes from your other device, usually your computer. Open Closer <b>there</b>, go to Settings and press <b>Connect another device</b>. Send the code to this device and paste it below.</p>
     <label>Connection code<input id="y-code" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(code)}" placeholder="closer:…"></label>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
     <div class="btns">${btn("sync-join-go", busy ? "Connecting…" : "Connect", "dark", busy ? "disabled" : "")}</div>`,
@@ -344,7 +370,7 @@ const SHEETS = {
 
   back: ({ label, ms, resume }) => {
     const t = resume && taskBy(resume.ref), next = t || S.tasksOn(state, today()).find((x) => S.isOpen(S.dayState(state, today(), x.id)));
-    return `<h1 id="sheet-title" tabindex="-1">Welcome back. <span>${mins(ms)} recorded for ${esc(label)}</span></h1><p>You noticed, and you came back. That's what matters. What's next?</p>
+    return `<h1 id="sheet-title" tabindex="-1">Welcome back. <span>${exact(ms)} recorded for ${esc(label)}</span></h1><p>That makes ${exact(S.daySummary(state, today(), now()).lost)} today. You noticed, and you came back. That's what matters. What's next?</p>
       <div class="btns up">${next ? btn(t ? "resume" : "start", `${t ? "Back to" : "Start"} ${esc(next.title)}`, "dark big", t ? `data-id="${esc(t.id)}" data-day="${resume.day}" data-mode="${esc(resume.mode)}"` : `data-id="${esc(next.id)}" data-day="${today()}"`) : ""}${btn("pause-break", "Take a proper break", "big")}${btn("close", "Nothing just now", "quiet")}</div>`;
   },
 
@@ -373,13 +399,13 @@ const SHEETS = {
       <div class="btns">${btn("left-set", "Use that")}</div>`;
   },
 
-  log: ({ id, day, what, start, len, error }) => {
+  log: ({ id, day, what, start, len, sec, error }) => {
     const dayTasks = S.tasksOn(state, day), extra = what.startsWith("task:") && !dayTasks.some((t) => "task:" + t.id === what), old = id && state.entries.find((e) => e.id === id);
     const opt = (v, l) => `<option value="${esc(v)}" ${v === what ? "selected" : ""}>${esc(l)}</option>`;
     return `<h1 id="sheet-title" tabindex="-1">${id ? "Edit time" : "Add time"} <span>${dayName(day).toLowerCase()}</span></h1>
       <label>What was it?<select id="g-what">${state.labels.length ? `<optgroup label="Distractions">${state.labels.map((l) => opt("label:" + l.id, l.name)).join("")}</optgroup>` : ""}${dayTasks.length || extra ? `<optgroup label="Tasks">${extra ? opt(what, taskBy(what.slice(5))?.title || old?.name || "Task") : ""}${dayTasks.map((t) => opt("task:" + t.id, t.title)).join("")}</optgroup>` : ""}${old?.kind === "label" && !labelBy(old.ref) ? opt("label:" + old.ref, old.name) : ""}${opt("break:", "Break")}</select></label>
       ${id ? "" : btn("log-label", "New distraction label", "small")}
-      <div class="pair"><label>Started at<input type="time" id="g-start" value="${start}"></label><label>Minutes<input type="number" inputmode="numeric" min="1" max="1440" id="g-len" value="${esc(len)}"></label></div>
+      <div class="pair three"><label>Started at<input type="time" id="g-start" value="${start}"></label><label>Minutes<input type="number" inputmode="numeric" min="0" max="1440" id="g-len" value="${esc(len)}"></label><label>Seconds<input type="number" inputmode="numeric" min="0" max="59" id="g-sec" value="${esc(sec)}"></label></div>
       ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
       <div class="btns">${id ? btn("log-delete", "Delete") : ""}${btn("log-save", "Save", "dark")}</div>`;
   },
@@ -453,6 +479,12 @@ function drawClock() {
   const [x, y, ux, uy] = digits(spent(a)), box = $(".digits");
   if (box && ui.view === "focus") { box.children[0].textContent = x; box.children[1].textContent = y; box.setAttribute("aria-label", `${+x} ${ux} ${+y} ${uy}`); }
   if ($("[data-live]")) $("[data-live]").textContent = `${x}:${y}`;
+  if (a.kind === "label") {
+    const r = S.daySummary(state, today(), now());
+    document.querySelectorAll("[data-lost]").forEach((el) => (el.textContent = counter(r.lost)));
+    const one = document.querySelector(`[data-lost-id="${CSS.escape(a.ref)}"]`);
+    if (one) one.textContent = counter(r.labels[a.ref]?.ms || 0);
+  }
   const used = $("[data-used]"), t = a.kind === "task" && taskBy(a.ref);
   if (used && t) used.textContent = mins(S.trackedOn(state, t.id, a.day, now()));
   document.title = `${x}:${y} Closer`;
@@ -671,18 +703,18 @@ const ACTIONS = {
   "open-day": (d) => { ui.range = "day"; ui.rangeKey = d.v; render(); scrollTo(0, 0); },
   log: (d) => {
     const e = d.id && state.entries.find((x) => x.id === d.id);
-    if (e) return openSheet("log", { id: e.id, day: S.dateKey(e.start), what: `${e.kind}:${e.ref}`, start: S.clock(e.start), len: Math.max(1, Math.round((e.end - e.start) / MIN)) });
+    if (e) return openSheet("log", { id: e.id, day: S.dateKey(e.start), what: `${e.kind}:${e.ref}`, start: S.clock(e.start), len: Math.floor((e.end - e.start) / MIN), sec: Math.floor((e.end - e.start) / 1000) % 60 });
     const guess = d.day === today() ? S.clock(Math.max(S.atTime(d.day), now() - 30 * MIN)) : "12:00", first = state.labels[0] ? "label:" + state.labels[0].id : "break:";
-    openSheet("log", { id: null, day: d.day, what: d.kind || first, start: guess, len: 30 });
+    openSheet("log", { id: null, day: d.day, what: d.kind || first, start: guess, len: 30, sec: 0 });
   },
-  "log-label": () => { readLog(); const { id, day, what, start, len } = ui.sheet; openSheet("label", { text: "", about: null, then: { id, day, what, start, len } }); },
+  "log-label": () => { readLog(); const { id, day, what, start, len, sec } = ui.sheet; openSheet("label", { text: "", about: null, then: { id, day, what, start, len, sec } }); },
   "log-save": () => {
     readLog();
-    const { id, day, what, start, len } = ui.sheet, old = state.entries.find((e) => e.id === id);
+    const { id, day, what, start, len, sec } = ui.sheet, ms = (Math.round(+len) * 60 + Math.round(+sec)) * 1000, old = state.entries.find((e) => e.id === id);
     const fail = (m) => { ui.sheet.error = m; drawSheet(); };
-    if (!start || !(+len >= 1 && +len <= 1440)) return fail("Enter a start time and how many minutes it took.");
-    let a = S.atTime(day, start), b = a + Math.round(+len) * MIN;
-    if (old && S.clock(old.start) === start && Math.max(1, Math.round((old.end - old.start) / MIN)) === +len) { a = old.start; b = old.end; } // only the name changed: keep the exact seconds
+    if (!start || !(+len >= 0 && +sec >= 0 && +sec < 60 && ms > 0 && ms <= 1440 * MIN)) return fail("Enter a start time, and how many minutes and seconds it took.");
+    let a = S.atTime(day, start), b = a + ms;
+    if (old && S.clock(old.start) === start) { a = old.start; b = Math.floor((old.end - old.start) / 1000) * 1000 === ms ? old.end : a + ms; } // same start: keep its exact second
     if (b > now()) return fail("That runs into the future. Check the start time and the minutes.");
     const hit = S.clashes(state, a, b, id, now());
     if (hit) return fail(`That overlaps with ${entryName(hit)}, ${S.clock(hit.start)} to ${S.clock(hit.end)}. Change the time, or edit that one first.`);
@@ -740,7 +772,7 @@ async function connect(details, fields) {
   sync.unlink();
   if (ui.sheet === sheet) { Object.assign(sheet, { busy: false, error }); drawSheet(); }
 }
-function readLog() { Object.assign(ui.sheet, { what: val("g-what"), start: val("g-start"), len: val("g-len") }); }
+function readLog() { Object.assign(ui.sheet, { what: val("g-what"), start: val("g-start"), len: val("g-len"), sec: val("g-sec") }); }
 
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");

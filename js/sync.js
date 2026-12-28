@@ -52,21 +52,22 @@ export function firstMerge(mine, theirs) {
 
 /* ---------- pages people can read in the Sheet ---------- */
 const text = (v) => "'" + v; // the apostrophe tells Sheets it's words, never a formula
-const minutes = (ms) => Math.round(ms / MIN);
+const minutes = (ms) => Math.round((ms / MIN) * 10) / 10;
+const seconds = (ms) => Math.round(ms / 1000);
 export function pages(s, now) {
   const when = (t) => (t.repeat ? t.repeat.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ") : t.date);
   const days = [];
   for (let k = firstDay(s), end = dateKey(now); k <= end; k = addDays(k, 1)) {
     const d = daySummary(s, k, now);
-    days.push([k, d.planned, d.done, ...AREAS.map((a) => minutes(d.areas[a])), minutes(d.lost), minutes(d.rest), d.total ? Math.round((d.good / d.total) * 100) : 0, d.total ? Math.round((d.lost / d.total) * 100) : 0]);
+    days.push([k, d.planned, d.done, ...AREAS.map((a) => minutes(d.areas[a])), minutes(d.lost), minutes(d.rest), d.total ? Math.round((d.good / d.total) * 100) : 0, d.total ? Math.round((d.lost / d.total) * 100) : 0, seconds(d.lost), d.times]);
   }
   const doneOn = (id) => Object.keys(s.days).filter((k) => s.days[k]?.[id]?.done).sort();
   return {
     "Closer tasks": [["Task", "Area", "When", "Start", "Minutes", "Subtasks", "Times done", "Last done"],
       ...s.tasks.map((t) => { const d = doneOn(t.id); return [text(t.title), t.area, text(when(t)), text(t.start), t.mins, text(t.subs.map((x) => x.title).join(", ")), d.length, d.at(-1) || ""]; })],
-    "Closer time": [["Date", "Started", "Ended", "Minutes", "What", "Kind", "Area"],
-      ...[...s.entries].sort((a, b) => b.start - a.start).map((e) => [dateKey(e.start), text(clock(e.start)), text(clock(e.end)), minutes(e.end - e.start), text((e.kind === "label" && s.labels.find((l) => l.id === e.ref)?.name) || e.name), { task: "Task", label: "Distraction", break: "Break" }[e.kind], e.area || ""])],
-    "Closer days": [["Date", "Planned", "Done", ...AREAS.map((a) => a + " (min)"), "Distracted (min)", "Breaks (min)", "What matters %", "Distracted %"], ...days.reverse()],
+    "Closer time": [["Date", "Started", "Ended", "Minutes", "What", "Kind", "Area", "Seconds"],
+      ...[...s.entries].sort((a, b) => b.start - a.start).map((e) => [dateKey(e.start), text(clock(e.start)), text(clock(e.end)), minutes(e.end - e.start), text((e.kind === "label" && s.labels.find((l) => l.id === e.ref)?.name) || e.name), { task: "Task", label: "Distraction", break: "Break" }[e.kind], e.area || "", seconds(e.end - e.start)])],
+    "Closer days": [["Date", "Planned", "Done", ...AREAS.map((a) => a + " (min)"), "Distracted (min)", "Breaks (min)", "What matters %", "Distracted %", "Distracted (sec)", "Times distracted"], ...days.reverse()],
   };
 }
 

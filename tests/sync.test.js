@@ -128,3 +128,11 @@ test("a tick on its own is noticed after receiving data from another device", as
   await b.sync.now(); await a.sync.now(); assert.equal(a.state.days[DAY].t1.done, true);
   S.toggleTask(a.state, DAY, a.state.tasks[0]); assert.equal(a.sync.waiting, true);
 });
+
+test("the Sheet shows distractions in seconds, and a Sheet filled by an older version still works", async () => {
+  const sheet = fakeSheet(KEY), a = device(sheet); await a.join();
+  const old = sheet.tabs.get("Closer time").cells; old[0].length = 7;
+  a.state.entries.push({ ...entry("e1"), end: entry("e1").start + 12000 }); await a.sync.now();
+  assert.equal(old[0][7], "Seconds"); assert.equal(old[1][7], 12); assert.equal(old[1][3], 0.2);
+  const b = device(sheet); await b.join(); assert.equal(b.state.entries[0].end - b.state.entries[0].start, 12000);
+});
