@@ -199,3 +199,9 @@ dialog[open]{animation:up .25s ease-out}@keyframes up{from{transform:translateY(
 .words .text{font-size:clamp(30px,8.4vw,54px);line-height:1.2;font-weight:500;letter-spacing:-.015em;text-wrap:pretty}.words.short .text{font-size:clamp(36px,10.5vw,68px)}.words.long .text{font-size:clamp(23px,6.2vw,40px);line-height:1.28}
 .words strong{font-size:22px}.words small{color:#e2d8ce}
 .full>.btn{width:100%;max-width:820px;margin:0 auto;flex:none}
+.notes:not(.none){padding:0;background:none;color:#fff}.notes ul{display:grid;gap:10px;margin:12px 0}
+.notes li{padding:20px;border-radius:var(--r);background:#fff;color:var(--ink)}.notes li+li{border:0}
+.notes:not(.none) .btn{background:rgba(255,255,255,.14);color:#fff}
+.calm{transition:opacity 1.5s ease-in}.calm.gone{opacity:0}
+.calm .words{gap:16px}.calm h1{font-size:clamp(42px,12vw,72px)}.calm .words .text{font-size:clamp(23px,6.4vw,34px);line-height:1.32;letter-spacing:0;opacity:.92}
+.calm .btn.big{min-height:72px;font-size:21px}.calm .btn.quiet{min-height:44px;color:#fff}

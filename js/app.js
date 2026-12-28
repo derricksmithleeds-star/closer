@@ -1,10 +1,11 @@
 import * as S from "./store.js";
 import { VERSES, THEMES } from "./verses.js";
-import { ABOUTS, DISTRACTED, STUCK, GO_LABELS, REVIEW_REASONS, HELP_TEXT } from "./messages.js";
+import { ABOUTS, DISTRACTED, STUCK, GO_LABELS, REVIEW_REASONS, HELP_TEXT, RETURNED } from "./messages.js";
 import { exampleState } from "./example.js";
 import { createSync, sheetScript, cleanUrl, makeCode, readCode, SYNC_KEY } from "./sync.js";
 
 const { MIN, AREAS } = S;
+const CALM = 15000, CALM_FADE = 1500; // how long the message after "I'm back" stays, and how long it takes to fade
 const FIRST_VERSE = 15000; // notes have the screen to themselves for this long
 const AWAY = 30 * MIN; // ask about a timer left running this long with the app closed
 const $ = (q, el = document) => el.querySelector(q);
@@ -34,7 +35,7 @@ addEventListener("storage", (e) => {
   if (e.key === S.KEY) { state = load(); if (!ui.sheet) render(); } });
 
 /* ---------- screen state ---------- */
-const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: -1, verse: 0, verseOpen: false, seenFrom: Date.now() };
+const ui = { view: "today", day: today(), knownToday: today(), sheet: null, range: "day", rangeKey: today(), pick: null, nudge: -1, verse: 0, verseOpen: false, seenFrom: Date.now(), calm: null };
 const commit = () => { save(); render(); };
 
 /* ---------- the person's own Google Sheet ---------- */
@@ -234,6 +235,21 @@ function viewDistracted(a) {
   </div>`;
 }
 
+/** After "I'm back": a few words on their own, which fade by themselves or close at a tap. */
+function calmScreen(c) {
+  const [head, body] = RETURNED[c.n % RETURNED.length];
+  return `<div class="full calm ${ui.fade ? "fade" : ""} ${now() >= c.until ? "gone" : ""}"><p class="mini"><span>Timer stopped at ${counter(c.ms)}</span></p>
+    <div class="words" role="status"><h1>${head}</h1><p class="text">${body}</p></div>
+    ${labelBy(c.ref) ? btn("notes", "Add a note for next time", "quiet", `data-id="${esc(c.ref)}" data-add="1"`) : ""}
+    ${btn("calm-close", "Close", "white big")}</div>`;
+}
+function endCalm() {
+  const c = ui.calm;
+  if (!c) return;
+  ui.calm = null;
+  go("today");
+  if (c.resume && taskBy(c.resume.ref)) openSheet("back", { label: c.label, ref: c.ref, ms: c.ms, resume: c.resume }); // a paused task is waiting
+}
 /** The verse on its own. Tapping it goes back to the notes. */
 function fullVerse(a, v) {
   const size = v.text.length < 110 ? "short" : v.text.length < 240 ? "" : "long";
@@ -487,17 +503,17 @@ const VIEWS = { today: viewToday, focus: viewFocus, progress: viewProgress, sett
 const NAV = [["today", "Today"], ["focus", "Focus"], ["distracted", "Distracted"], ["progress", "Progress"], ["settings", "Settings"]];
 function render() {
   const away = ui.view === "focus" && state.active?.kind === "label";
-  document.body.classList.toggle("night", away);
-  document.body.classList.toggle("verse-on", away && ui.verseOpen);
+  document.body.classList.toggle("night", away || !!ui.calm);
+  document.body.classList.toggle("verse-on", (away && ui.verseOpen) || !!ui.calm);
   const wheel = $(".wheel")?.scrollLeft;
-  $("#view").innerHTML = VIEWS[ui.view]();
+  $("#view").innerHTML = ui.calm ? calmScreen(ui.calm) : VIEWS[ui.view]();
   if (wheel) $(".wheel")?.scrollTo(wheel, 0);
   $("#nav").innerHTML = NAV.map(([v, t]) => `<button data-act="${v === "distracted" ? "distracted" : "goto"}" data-v="${v}" ${v === "distracted" ? (away ? 'aria-current="page"' : "") : v === ui.view && !away ? 'aria-current="page"' : ""}>${icon(v)}<span>${t}</span></button>`).join("");
   drawClock();
   if (ui.sheet?.name === "task") drawSheet();
 }
 function showVerse() { ui.verseOpen = ui.fade = true; render(); ui.fade = false; $(".words").focus({ preventScroll: true }); }
-function go(view) { closeSheet(); ui.view = view; render(); scrollTo(0, 0); }
+function go(view) { closeSheet(); ui.calm = null; ui.view = view; render(); scrollTo(0, 0); }
 function drawClock() {
   const a = state.active;
   if (!a) { document.title = "Closer"; return; }
@@ -520,6 +536,7 @@ let lastSave = 0, lastMinute = 0;
 function tick() {
   if (ui.sheet?.name === "left") return;
   const n = now(), a = state.active;
+  if (ui.calm && n >= ui.calm.until) n >= ui.calm.until + CALM_FADE ? endCalm() : $(".calm")?.classList.add("gone");
   if (a) {
     const seen = a.seen || a.start;
     let event = null, e;
@@ -560,7 +577,7 @@ function keepPlace(fn) {
 
 /** What to ask when the app is opened or returned to: yesterday first, then anything overdue. */
 function greet() {
-  if (ui.sheet) return;
+  if (ui.sheet || ui.calm) return;
   if (!state.welcomed) return openSheet("welcome");
   tick();
   if (ui.sheet || state.active) return;
@@ -701,7 +718,9 @@ const ACTIONS = {
   },
   "label-delete": () => { const say = undoable("Label deleted. Time already recorded is kept."), id = ui.sheet.id; state.labels = state.labels.filter((l) => l.id !== id); closeSheet(); commit(); say(); },
   notes: (d) => {
-    const from = ui.sheet?.name === "back" ? { ...ui.sheet } : null, draft = structuredClone(labelBy(d.id).notes || []);
+    const c = ui.calm;
+    if (c) { ui.calm = null; ui.view = "today"; render(); }
+    const from = ui.sheet?.name === "back" ? { ...ui.sheet } : c?.resume && taskBy(c.resume.ref) ? { name: "back", label: c.label, ref: c.ref, ms: c.ms, resume: c.resume } : null, draft = structuredClone(labelBy(d.id).notes || []);
     if (d.add || !draft.length) draft.push({ id: S.uid(), text: "" });
     openSheet("notes", { id: d.id, draft, from });
     if (d.add) { const el = $(`#n-${draft.length - 1}`); el.focus(); el.scrollIntoView({ block: "center" }); }
@@ -718,8 +737,11 @@ const ACTIONS = {
     if (from) { const { name, ...props } = from; openSheet(name, props); }
   },
   another: () => { ui.verse++; showVerse(); },
+  "calm-close": () => endCalm(),
   "verse-close": () => { ui.verseOpen = false; render(); scrollTo(0, 0); },
-  back: () => { const a = state.active, ms = now() - a.start; S.closeActive(state, now(), { back: true }); ui.resume = a.resume; ui.verseOpen = false; commit(); openSheet("back", { label: a.name, ref: a.ref, ms, resume: a.resume }); },
+  back: () => { const a = state.active, ms = now() - a.start; S.closeActive(state, now(), { back: true }); ui.resume = a.resume; ui.verseOpen = false;
+    ui.calm = { n: state.entries.filter((e) => e.back).length, until: now() + CALM, label: a.name, ref: a.ref, ms, resume: a.resume }; // the next message each time, so none repeats until all have been seen
+    ui.fade = true; commit(); ui.fade = false; $(".calm .btn.white").focus({ preventScroll: true }); },
 
   stuck: (d) => openSheet("stuck", { id: d.id, day: d.day, node: "root" }),
   "stuck-go": (d) => openSheet("stuck", { ...ui.sheet, node: d.v, opened: false }),
@@ -840,7 +862,8 @@ document.addEventListener("change", (e) => {
   else { const n = Math.round(+el.value); if (n >= 1 && n <= +el.max) { state.settings[f] = n; if (f === "work") state.pomo.left = null; } el.value = state.settings[f]; }
   save(); toast("Saved.");
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.verseOpen && !ui.sheet) ACTIONS["verse-close"](); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.calm && !ui.sheet) endCalm();
+  else if (e.key === "Escape" && ui.verseOpen && !ui.sheet) ACTIONS["verse-close"](); });
 sheetEl.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || !e.target.matches("input:not([type=checkbox])")) return;
   e.preventDefault();

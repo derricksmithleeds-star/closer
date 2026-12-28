@@ -107,3 +107,23 @@ export const REVIEW_REASONS = [
 ];
 
 export const HELP_TEXT = "If you might hurt yourself or can't keep yourself safe, call your local emergency number now. In the UK and Ireland you can ring Samaritans free on 116 123, day or night. In the US, call or text 988.";
+
+// Shown full screen after "I'm back". Each speaks about the thoughts, never against the person or anyone they were thinking of.
+export const RETURNED = [
+  ["You're here now.", "That thought wasn't from Jesus. It came to distract you, and you left it behind."],
+  ["This moment is real.", "The thoughts that drag you backwards aren't from Jesus. He is with you here, in this room, today."],
+  ["You put it down.", "Jesus doesn't torment you with the past. What pulls you under isn't from him, and you don't owe it your time."],
+  ["Well done for noticing.", "Distraction works best when it goes unseen. You saw it, and you turned back."],
+  ["Breathe. You're back.", "Heavy, circling thoughts are there to steal today from you. Jesus came to give you life in it."],
+  ["You are not your thoughts.", "One came, and you let it go. It doesn't get to say who you are. Jesus does."],
+  ["Peace is his voice.", "If it accuses you, shames you or keeps you stuck, it isn't Jesus speaking. Listen for the voice that leads you forward."],
+  ["Today still belongs to you.", "That thought wanted the next hour as well. It can't have it. Give the hour to something good."],
+  ["Look around you.", "What's in front of you is real. What was in your head was only a distraction from it, and it wasn't sent by Jesus."],
+  ["You came back again.", "However many times it takes, coming back is the win. Jesus isn't counting your wanderings against you."],
+  ["Nothing back there needs you.", "Jesus is not behind you, asking you to go over it again. He's beside you, and he's ready for what's next."],
+  ["That was a weight, not a word from God.", "He doesn't speak to you through dread and regret. You're free to leave it where it is."],
+  ["Stay here a moment.", "Feel your feet on the floor. The thought has passed, you're still standing, and Jesus is still with you."],
+  ["You chose what's real.", "Those thoughts promise answers and never give them. You can stop looking there. Your life is here."],
+  ["He hasn't moved.", "While your mind was somewhere else, Jesus stayed right here with you. The distraction didn't come from him, and it didn't come between you."],
+  ["One step closer.", "Each time you turn from a thought that pulls you down, you turn towards Jesus. That's what just happened."],
+];

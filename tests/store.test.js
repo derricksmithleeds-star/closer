@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as S from "../js/store.js";
 import { VERSES, THEMES } from "../js/verses.js";
-import { DISTRACTED, STUCK, ABOUTS, REVIEW_REASONS, GO_LABELS } from "../js/messages.js";
+import { DISTRACTED, STUCK, ABOUTS, REVIEW_REASONS, GO_LABELS, RETURNED } from "../js/messages.js";
 
 const DAY = "2026-12-28"; // a Monday
 const at = (t, k = DAY) => S.atTime(k, t);
@@ -130,4 +130,9 @@ test("distractions count from the first second, with how many times each one cam
   assert.deepEqual(r.labels.l, { name: "Sam", ms: 4000, times: 2 });
   assert.equal(r.labels.m.ms, 7000);
   assert.equal(sums(r), r.total);
+});
+
+test("the messages for coming back are all different", () => {
+  assert.ok(RETURNED.length >= 12); assert.ok(RETURNED.every(([h, b]) => h && b));
+  assert.equal(new Set(RETURNED.map(([h]) => h)).size, RETURNED.length);
 });
