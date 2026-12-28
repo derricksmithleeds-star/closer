@@ -85,6 +85,7 @@ const detailsOf = (x) => (x.details ? `<span class="details">${esc(x.details)}</
 
 /* ---------- pieces ---------- */
 const ICONS = {
+  bin: '<path d="M5 7.5h14M10 7V5h4v2M7 7.5l.8 11.5h8.4L17 7.5M10.3 11v4.8M13.7 11v4.8"/>',
   today: '<rect x="4" y="5.5" width="16" height="14.5" rx="4"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4"/>',
   focus: '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9.5 3h5"/>',
   distracted: '<path d="M12 20.5s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.7a4.3 4.3 0 0 1 7.5 2.8c0 5.6-7.5 10-7.5 10Z"/>',
@@ -296,7 +297,8 @@ function focusTask(t, a) {
     ${t ? `<div class="sums">${taskTotals(t, today()).map(([label, ms, k], i) => `<div class="${i ? "" : "first"}"><span>${label}</span><b data-total="${k}">${counter(ms)}</b></div>`).join("")}</div>
     <p class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${mins(t.mins * MIN)} planned</span>${t.start ? `<span>${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}</span>` : ""}${partOfTarget(t)}</p>
     ${t.details ? `<p class="about">${detailsOf(t)}</p>` : ""}
-    ${t.subs.length ? `<div class="card">${subsList(t, day, d)}</div>` : ""}` : ""}
+    ${t.subs.length ? `<div class="card">${subsList(t, day, d)}</div>` : ""}
+    <div class="btns">${deleteBtn(t.id, day)}</div>` : ""}
     <div class="dock">${a ? `<div class="btns">${btn("pause", `${icon("pause")} Pause`)}${btn("end", "End", "dark")}</div>`
       : `${seg("mode", [["pomo", "Pomodoro"], ["straight", "Timer"]], mode, "Timer type")}<div class="btns">${btn("start", `${icon("play")} Start`, "dark", `data-id="${esc(t.id)}" data-day="${day}"`)}${btn("end", "End")}</div>`}</div>
   </div>`;
@@ -540,7 +542,8 @@ const SHEETS = {
       <div class="btns">${d.done ? "" : btn("ask-done", "It's finished", "", `data-id="${esc(id)}" data-day="${day}"`)}${!d.done && (day === today() || S.subsDue(state, today()).some((x) => x.t === t)) ? (live ? btn("goto", "Open timer", "dark", 'data-v="focus"') : btn("start", `${icon("play")} Start`, "dark", `data-id="${esc(id)}" data-day="${day}"`)) : ""}</div>
       <div class="btns">${btn("edit", `${icon("edit")} Edit`, "", `data-id="${esc(id)}" data-day="${day}"`)}${S.isOpen(d) ? btn("stuck", "I'm stuck", "", `data-id="${esc(id)}" data-day="${day}"`) : ""}</div>
       <div class="btns"><a class="btn quiet" href="${esc(S.calendarLink(t, day))}" target="_blank" rel="noopener">Add to calendar</a></div>
-      <div class="btns">${btn("log", "Add time", "quiet", `data-day="${day}" data-kind="${esc("task:" + id)}"`)}${btn("skip", "Remove from this day", "quiet", `data-id="${esc(id)}" data-day="${day}"`)}</div>`;
+      <div class="btns">${btn("log", "Add time", "quiet", `data-day="${day}" data-kind="${esc("task:" + id)}"`)}</div>
+      <div class="btns">${deleteBtn(id, day)}</div>`;
   },
 
   editor: ({ draft: t, id, error }) => `<h1 id="sheet-title" tabindex="-1">${id ? "Edit task" : "Add a task"}</h1>
@@ -560,7 +563,7 @@ const SHEETS = {
       ${btn("e-sub", "Add a subtask", "small")}</div>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
     <div class="btns">${btn("e-save", id ? "Save changes" : "Add task", "dark")}</div>
-    ${id ? `<div class="btns">${btn("e-delete", t.repeat ? "Stop repeating from this day" : "Delete task", "quiet")}</div>` : ""}`,
+    ${id ? `<div class="btns">${deleteBtn(id, ui.sheet.day)}</div>` : ""}`,
 
   pause: () => `<h1 id="sheet-title" tabindex="-1">Paused. <span>What's happening?</span></h1><p>Your timer has stopped at this point, whichever you choose.</p>
     <div class="btns up">${btn("pause-break", "Taking a break", "big")}${btn("distracted", "I'm distracted", "big dark")}${btn("close", "Just stopping for now", "quiet")}</div>`,
@@ -585,6 +588,13 @@ const SHEETS = {
     const t = canResume(resume) && taskBy(resume.ref);
     return `<h1 id="sheet-title" tabindex="-1">Welcome back. <span>${exact(ms)} recorded for ${esc(label)}</span></h1><p>That makes ${exact(S.daySummary(state, today(), now()).lost)} today. You noticed, and you came back. That's what matters. What's next?</p>
       <div class="btns up">${t ? btn("resume", `Back to ${esc(t.title)}`, "dark big", `data-id="${esc(t.id)}" data-day="${resume.day}" data-mode="${esc(resume.mode)}"`) : ""}${btn("pause-break", "Take a proper break", "big")}${labelBy(ref) ? btn("notes", "Add a note for next time", "big", `data-id="${esc(ref)}" data-add="1"`) : ""}${btn("close", "Nothing just now", "quiet")}</div>`;
+  },
+
+  delete: ({ id, day }) => {
+    const t = taskBy(id), long = { weekday: "long", day: "numeric", month: "long" }, on = day === today() ? "today" : fmt(day, long);
+    const cut = t.repeat && S.lastCut(state, t, day, today()), more = t.repeat && !(t.until && cut >= t.until), tracked = state.entries.some((e) => e.kind === "task" && e.ref === id) || state.active?.ref === id;
+    return `<h1 id="sheet-title" tabindex="-1">Are you sure <span>you want to delete this?</span></h1><p><b>${esc(t.title)}</b></p>${t.repeat ? `<p>It repeats: ${repeatText(t)}. Choose what to delete.</p>` : t.subs.length ? `<p>Its ${plural(t.subs.length, "subtask")} will go too.</p>` : ""}${tracked ? "<p>Time you've already recorded stays counted.</p>" : ""}
+      <div class="btns up">${!t.repeat ? btn("delete-all", "Yes, delete it", "danger big") : `${S.tasksOn(state, day).includes(t) ? btn("delete-day", `Only ${on}`, "danger big") : ""}${more ? btn("delete-all", cut <= t.from ? "Every day it repeats" : `${cut === today() ? "Today" : fmt(cut, long)} and every day after`, "danger big") : ""}`}${btn("delete-no", "Keep it", "big")}</div>`;
   },
 
   sure: ({ id, day, sub }) => {
@@ -651,7 +661,7 @@ function drawSheet(focus) {
 }
 function closeSheet() { ui.sheet = null; if (sheetEl.open) sheetEl.close(); }
 sheetEl.addEventListener("cancel", (e) => { e.preventDefault(); if (!["welcome", "left"].includes(ui.sheet?.name)) ACTIONS.close(); });
-sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "target", "move", "label", "log", "notes"].includes(ui.sheet?.name)) ACTIONS.close(); });
+sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "delete", "target", "move", "label", "log", "notes"].includes(ui.sheet?.name)) ACTIONS.close(); });
 
 /* ---------- toast and sound ---------- */
 let toastTimer, undo = null;
@@ -850,6 +860,7 @@ function nextReview(change) {
 }
 const reasonText = () => REVIEW_REASONS[ui.sheet.reason]?.[0];
 function endLeft(at) { const a = state.active; S.closeActive(state, Math.max(a.start, at)); closeSheet(); commit(); }
+const deleteBtn = (id, day) => btn("delete", `${icon("bin")} Delete task`, "danger", `data-id="${esc(id)}" data-day="${day}"`);
 function forget(id) { // a one-off task that's deleted takes its ticks with it; time already recorded stays
   state.tasks = state.tasks.filter((t) => t.id !== id);
   for (const d of Object.values(state.days)) delete d[id];
@@ -882,7 +893,6 @@ const ACTIONS = {
     S.toggleSub(state, d.day, taskBy(d.id), d.sub); commit(); // taking a tick away needs no question
   },
   edit: (d) => edit(d.id, d.day),
-  skip: (d) => { const say = undoable("Removed from this day."); if (state.active?.ref === d.id) S.closeActive(state, now()); S.setDay(state, d.day, d.id, { removed: true }); closeSheet(); commit(); say(); },
 
   "e-area": (d) => { readDraft().area = d.v; drawSheet(); },
   "e-repeat": (d) => { const t = readDraft(); t.repeat = d.v === "weekly" ? [S.weekday(t.date || ui.sheet.day)] : null; if (!t.repeat) t.date ||= ui.sheet.day; drawSheet(); },
@@ -906,10 +916,22 @@ const ACTIONS = {
     }
     closeSheet(); commit(); toast(id ? `Changes saved.${clean.date && clean.date !== day ? ` It's now on ${fmt(clean.date, { weekday: "long", day: "numeric", month: "long" })}.` : ""}` : "Task added.");
   },
-  "e-delete": () => {
-    const { id, day } = ui.sheet, t = taskBy(id), say = undoable(t.repeat ? "It won't repeat from this day on." : "Task deleted.");
+  delete: (d) => { // from the editor, what's been typed is kept in case it's not deleted after all
+    if (ui.sheet?.name === "editor") readDraft();
+    openSheet("delete", { id: d.id, day: d.day, from: ui.sheet ? { ...ui.sheet } : null });
+  },
+  "delete-no": () => { const { from } = ui.sheet; closeSheet(); if (from) openSheet(from.name, from); },
+  "delete-day": () => {
+    const { id, day } = ui.sheet, say = undoable(`Deleted from ${day === today() ? "today" : fmt(day, { weekday: "long", day: "numeric", month: "long" })} only.`);
     if (state.active?.ref === id) S.closeActive(state, now());
-    if (t.repeat && day > t.from) t.until = day; else forget(id);
+    S.setDay(state, day, id, { removed: true }); if (ui.focusTask === id) ui.focusTask = null;
+    closeSheet(); commit(); say();
+  },
+  "delete-all": () => {
+    const { id, day } = ui.sheet, t = taskBy(id), say = undoable("Task deleted."), cut = t.repeat && S.lastCut(state, t, day, today());
+    if (state.active?.ref === id) S.closeActive(state, now());
+    if (t.repeat && cut > t.from) t.until = cut; else forget(id);
+    if (ui.focusTask === id) ui.focusTask = null;
     closeSheet(); commit(); say();
   },
 

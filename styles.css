@@ -238,3 +238,4 @@ dialog[open]{animation:up .25s ease-out}@keyframes up{from{transform:translateY(
 .subs.long li+li{border-top:1px solid var(--line)}.subs.long button{align-items:flex-start;padding:14px 10px}.subs.long b{display:block;font-weight:600;line-height:1.35;margin-bottom:4px}.subs.long small{margin-top:6px}
 .field>.seg+small{margin-top:0}.sheet-in textarea{word-break:normal;line-height:1.4}
 .one .top h1.lengthy{font-size:23px;line-height:1.2;text-wrap:pretty;padding-top:9px}
+.btn.danger{color:#a02413;box-shadow:inset 0 0 0 1.5px rgba(160,36,19,.45);background:rgba(255,255,255,.6)}.btn.danger:active{background:#a02413;color:#fff}

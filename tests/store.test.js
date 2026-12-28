@@ -235,3 +235,12 @@ test("a target that runs out of time asks once, and a new date is counted with i
   assert.deepEqual(sum("week", DAY), [0, 2, [["Didn't work", 2]]]);
   assert.deepEqual(sum("month", "2027-01-01"), [1, 0, []]);
 });
+
+test("deleting a repeating task keeps the days gone by, and today once it's done", () => {
+  const s = make(), t = task({ repeat: [0, 1, 2, 3, 4, 5, 6], date: null, from: "2026-12-20" }); s.tasks.push(t);
+  assert.equal(S.lastCut(s, t, DAY, DAY), DAY);
+  assert.equal(S.lastCut(s, t, "2026-12-22", DAY), DAY); // opened from a day in the past
+  assert.equal(S.lastCut(s, t, "2027-01-04", DAY), "2027-01-04");
+  S.setDay(s, DAY, "t1", { done: true });
+  assert.equal(S.lastCut(s, t, DAY, DAY), "2026-12-29");
+});

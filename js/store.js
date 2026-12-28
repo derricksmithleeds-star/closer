@@ -134,6 +134,11 @@ export const subsDue = (s, key) => s.tasks.filter((t) => t.date && t.date !== ke
 export const plannedDays = (s, t, kind, key) => rangeDays(kind, key).filter((k) => family(s, t).some((x) => (occursOn(x, k) && !dayState(s, k, x.id).removed) || (x.date && x.subs.some((y) => y.date === k)))).length;
 
 /** Changes a task. Ticks, recorded time and a running timer all stay with it, even when its date changes. */
+/** Where a repeating task stops if it's deleted from `day` on. Days gone by, and today once it's done, keep their record. */
+export function lastCut(s, t, day, today) {
+  const from = day > today ? day : today;
+  return dayState(s, from, t.id).done ? addDays(from, 1) : from;
+}
 export function editTask(s, id, day, change) {
   const old = s.tasks.find((t) => t.id === id);
   const carry = (key, next, to) => {
