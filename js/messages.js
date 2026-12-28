@@ -127,3 +127,20 @@ export const RETURNED = [
   ["He hasn't moved.", "While your mind was somewhere else, Jesus stayed right here with you. The distraction didn't come from him, and it didn't come between you."],
   ["One step closer.", "Each time you turn from a thought that pulls you down, you turn towards Jesus. That's what just happened."],
 ];
+
+// Shown full screen when a task is finished.
+export const FINISHED = [
+  ["Well done.", "You said you'd do it, and you did. That's how trust in yourself is built."],
+  ["Finished.", "No one can take that away from today. Enjoy it for a moment before the next thing."],
+  ["That's a promise kept.", "Small faithful steps add up. God sees the ones nobody else notices."],
+  ["You followed through.", "It didn't need to be perfect. It needed to be done, and it is."],
+  ["Good work.", "Your attention went to something that matters. That was time well given."],
+  ["One less thing to carry.", "You can put this one down now. It doesn't need to follow you around."],
+  ["Look what you did.", "You could have put it off, and you chose to finish it. Remember how this feels."],
+  ["That counted.", "Real life is built from finished things like this one. You're building it."],
+  ["You showed up.", "Showing up is most of it. Thank God for the strength, then take a breath."],
+  ["Done, and done today.", "The plan became something real. That's worth more than a hundred good intentions."],
+  ["Keep going like this.", "You don't have to do everything. You did this, and it moved you forward."],
+  ["Be glad about this.", "Let yourself be pleased. Work finished with a willing heart honours God."],
+];
+export const SUB_DONE = ["Good. One step closer.", "That's a step finished. Keep going.", "Well done. On to the next part.", "Another piece done."];

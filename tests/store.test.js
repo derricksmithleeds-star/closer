@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as S from "../js/store.js";
 import { VERSES, THEMES } from "../js/verses.js";
-import { DISTRACTED, STUCK, ABOUTS, REVIEW_REASONS, GO_LABELS, RETURNED } from "../js/messages.js";
+import { DISTRACTED, STUCK, ABOUTS, REVIEW_REASONS, GO_LABELS, RETURNED, FINISHED } from "../js/messages.js";
 
 const DAY = "2026-12-28"; // a Monday
 const at = (t, k = DAY) => S.atTime(k, t);
@@ -135,4 +135,67 @@ test("distractions count from the first second, with how many times each one cam
 test("the messages for coming back are all different", () => {
   assert.ok(RETURNED.length >= 12); assert.ok(RETURNED.every(([h, b]) => h && b));
   assert.equal(new Set(RETURNED.map(([h]) => h)).size, RETURNED.length);
+});
+
+test("time on one task adds up over the week and month, even after it was moved", () => {
+  const s = make(), t = task(), now = at("20:00", "2026-12-30"); s.tasks.push(t);
+  const add = (ref, k, m) => s.entries.push({ id: k + ref, kind: "task", ref, name: "Gym", area: "Health", start: at("10:00", k), end: at("10:00", k) + m * S.MIN });
+  add("t1", DAY, 20); add("t1", "2026-12-20", 7); add("other", DAY, 90);
+  const moved = S.moveTask(s, DAY, t, "2026-12-29"), again = S.moveTask(s, "2026-12-29", moved, "2026-12-30");
+  add(moved.id, "2026-12-29", 5); add(again.id, "2026-12-30", 10);
+  const got = (x) => ["day", "week", "month"].map((k) => S.trackedIn(x, x.tasks.at(-1), k, "2026-12-30", now) / S.MIN);
+  assert.deepEqual(got(s), [10, 35, 42]);
+  assert.deepEqual(got(S.normalise(JSON.parse(JSON.stringify(s)))), [10, 35, 42]);
+});
+
+test("a finished task is archived but still counts", () => {
+  const s = make(), t = task(); s.tasks.push(t);
+  assert.equal(S.archived(s, DAY, t), false);
+  const copy = S.moveTask(s, DAY, t, "2026-12-29");
+  assert.equal(S.archived(s, DAY, t), false);
+  S.toggleTask(s, "2026-12-29", copy);
+  assert.ok(S.archived(s, "2026-12-29", copy) && S.archived(s, DAY, t)); // the day it was moved from lets go of it too
+  assert.equal(S.daySummary(s, "2026-12-29", at("20:00", "2026-12-29")).done, 1);
+  const daily = task({ id: "r", repeat: [0, 1, 2, 3, 4, 5, 6], date: null }); s.tasks.push(daily);
+  S.toggleTask(s, DAY, daily);
+  assert.equal(S.archived(s, DAY, daily), true); assert.equal(S.archived(s, "2026-12-29", daily), false);
+});
+
+test("a week or month total is for tasks planned on more than one day", () => {
+  const s = make(), n = (t, k) => S.plannedDays(s, t, k, DAY), once = task(), sundays = task({ id: "s", repeat: [0], date: null, from: "2026-12-01" });
+  s.tasks.push(once, sundays);
+  assert.deepEqual([n(once, "week"), n(once, "month"), n(sundays, "week"), n(sundays, "month")], [1, 1, 1, 4]);
+  S.moveTask(s, DAY, once, "2026-12-30");
+  assert.equal(n(once, "week"), 2);
+});
+
+test("editing a task's date keeps its ticks, its time and its running timer", () => {
+  const s = make(), subs = [{ id: "a", title: "a" }, { id: "b", title: "b" }], t = task({ subs }), now = at("10:00"); s.tasks.push(t);
+  S.toggleSub(s, DAY, t, "a"); S.startTask(s, t, DAY, at("09:00"), "straight");
+  const { id, from, until, ...rest } = t;
+  assert.equal(S.editTask(s, "t1", DAY, { ...rest, title: "Swim", date: "2026-12-31" }), t);
+  assert.deepEqual(S.dayState(s, "2026-12-31", "t1").subs, ["a"]);
+  assert.deepEqual([s.active.name, s.active.day, S.trackedIn(s, t, "day", DAY, now)], ["Swim", "2026-12-31", 60 * S.MIN]);
+  // A repeating task changed to a single day becomes a new task that keeps the old one's time.
+  const r = task({ id: "r", repeat: [0, 1, 2, 3, 4, 5, 6], date: null, from: "2026-12-01", subs }); s.active = null; s.tasks.push(r);
+  s.entries.push({ id: "e", kind: "task", ref: "r", name: "Gym", area: "Health", start: at("07:00"), end: at("07:30") });
+  S.toggleSub(s, DAY, r, "b");
+  const one = S.editTask(s, "r", DAY, { ...rest, repeat: null, date: DAY });
+  assert.equal(S.occursOn(r, DAY), false); assert.equal(S.occursOn(r, "2026-12-27"), true);
+  assert.equal(S.trackedIn(s, one, "day", DAY, now), 30 * S.MIN);
+  assert.deepEqual(S.dayState(s, DAY, one.id).subs, ["b"]);
+});
+
+test("a subtask with its own date shows on that day until it's ticked", () => {
+  const s = make(), t = task({ date: "2026-12-31", subs: [{ id: "a", title: "Buy shoes", start: "09:00", date: DAY }, { id: "b", title: "Run", start: "", date: null }] }); s.tasks.push(t);
+  assert.deepEqual(S.normalise(structuredClone(s)).tasks[0].subs, t.subs);
+  assert.deepEqual(S.subsDue(s, DAY).map((x) => [x.sub.id, x.day]), [["a", "2026-12-31"]]);
+  assert.deepEqual(S.subsDue(s, "2026-12-31"), []);
+  S.toggleSub(s, "2026-12-31", t, "a");
+  assert.deepEqual(S.subsDue(s, DAY), []);
+});
+
+test("the messages for finishing a task are all different", () => {
+  assert.ok(FINISHED.length >= 12 && FINISHED.every(([h, b]) => h && b));
+  assert.equal(new Set(FINISHED.map(([h]) => h)).size, FINISHED.length);
 });

@@ -2,7 +2,8 @@
 
 A phone-first web app for planning each day, staying in the present and seeing where your time goes.
 
-- Daily and weekly tasks in four areas of life, with time targets. Subtasks are equal shares of a task.
+- Daily and weekly tasks in four areas of life, with time targets. Subtasks are equal shares of a task and can have their own date and time.
+- Finished tasks leave the lists. Their time still counts, and they stay in the saved data and the Sheet.
 - Pomodoro or straight timer, with an "Add to calendar" link for Google Calendar reminders.
 - Time distractions with your own labels. Verses and one small action help you come back.
 - A short "I'm stuck" conversation when something isn't getting done.

@@ -58,11 +58,12 @@ export function normalise(raw) {
   s.welcomed = !!raw.welcomed; s.example = !!raw.example;
   const list = (x) => (Array.isArray(x) ? x.filter(isObj) : []);
   s.tasks = list(raw.tasks).filter((t) => t.id && t.title && AREAS.includes(t.area) && t.mins > 0).map((t) => ({
-    id: String(t.id), title: String(t.title), area: t.area, mins: +t.mins,
+    id: String(t.id), ...(t.root ? { root: String(t.root) } : {}), title: String(t.title), area: t.area, mins: +t.mins,
     start: isTime(t.start) ? t.start : "",
     repeat: Array.isArray(t.repeat) ? t.repeat.filter((d) => d >= 0 && d <= 6) : null,
     date: isKey(t.date) ? t.date : null, from: isKey(t.from) ? t.from : s.createdOn, until: isKey(t.until) ? t.until : null,
-    subs: list(t.subs).map((x) => ({ id: String(x.id), title: String(x.title) })),
+    // A subtask follows its task unless it has its own date or time. Left out when absent, so data from an older version can be told apart.
+    subs: list(t.subs).map((x) => ({ id: String(x.id), title: String(x.title), ...("start" in x ? { start: isTime(x.start) ? x.start : "" } : {}), ...("date" in x ? { date: isKey(x.date) ? x.date : null } : {}) })),
   })).filter((t) => t.repeat?.length || t.date);
   s.labels = list(raw.labels).filter((l) => l.id && l.name).map((l) => ({ id: String(l.id), name: String(l.name), about: String(l.about || "other"),
     // Left out when absent, which is how data saved before notes existed is told apart from "all notes deleted".
@@ -106,12 +107,47 @@ export function moveTask(s, key, t, to) {
   const d = dayState(s, key, t.id);
   setDay(s, key, t.id, { moved: to });
   if (occursOn(t, to)) return t;
-  const copy = { ...structuredClone(t), id: uid(), repeat: null, date: to, from: to, until: null };
+  const copy = { ...structuredClone(t), id: uid(), root: t.root || t.id, repeat: null, date: to, from: to, until: null }; // `root` keeps its time together with the original's
   s.tasks.push(copy);
   if (d.subs?.length) setDay(s, to, copy.id, { subs: [...d.subs] });
   return copy;
 }
 export const isOpen = (d) => !d.done && !d.moved && !d.letGo;
+/** A task and every copy of it made by moving it to another day. */
+const family = (s, t) => { const root = t.root || t.id; return s.tasks.filter((x) => x.id === root || x.root === root); };
+/** Finished tasks leave the app's lists. They stay in the data, so they still count and stay on the Sheet. */
+export function archived(s, key, t) {
+  const d = dayState(s, key, t.id);
+  return !!d.done || (!!d.moved && family(s, t).some((x) => occursOn(x, d.moved) && dayState(s, d.moved, x.id).done));
+}
+/** Unfinished subtasks with their own date, on a day their task isn't on. */
+export const subsDue = (s, key) => s.tasks.filter((t) => t.date && t.date !== key && isOpen(dayState(s, t.date, t.id)) && !dayState(s, t.date, t.id).removed)
+  .flatMap((t) => t.subs.filter((x) => x.date === key && !dayState(s, t.date, t.id).subs?.includes(x.id)).map((sub) => ({ t, sub, day: t.date })));
+/** How many days in this week or month a task is planned for. */
+export const plannedDays = (s, t, kind, key) => rangeDays(kind, key).filter((k) => family(s, t).some((x) => (occursOn(x, k) && !dayState(s, k, x.id).removed) || (x.date && x.subs.some((y) => y.date === k)))).length;
+
+/** Changes a task. Ticks, recorded time and a running timer all stay with it, even when its date changes. */
+export function editTask(s, id, day, change) {
+  const old = s.tasks.find((t) => t.id === id);
+  const carry = (key, next, to) => {
+    const d = s.days[key]?.[id];
+    if (d) { delete s.days[key][id]; setDay(s, to, next, { subs: [...(d.subs || [])] }); }
+    for (const a of [s.active, s.active?.resume]) if (a?.ref === id && a.day === key) Object.assign(a, { ref: next, day: to });
+  };
+  let t = old;
+  if (old.repeat && !change.repeat && day > old.from) { // keep the days it already happened on
+    old.until = day;
+    t = { id: uid(), root: old.root || id, ...change, from: change.date, until: null };
+    s.tasks.push(t);
+    carry(day, t.id, change.date);
+  } else {
+    if (!change.repeat && change.date !== (old.date || day)) carry(old.date || day, id, change.date);
+    if (!old.repeat && change.repeat) old.from = old.date < day ? old.date : day;
+    Object.assign(old, change);
+  }
+  if (s.active?.kind === "task" && s.active.ref === t.id) Object.assign(s.active, { name: t.title, area: t.area });
+  return t;
+}
 
 export function overdue(s, key, now) {
   return tasksOn(s, key).filter((t) => {
@@ -184,6 +220,12 @@ export const trackedOn = (s, id, key, now) => {
   return allEntries(s, now).reduce((n, e) => n + (e.kind === "task" && e.ref === id ? overlap(e.start, e.end, a, b) : 0), 0);
 };
 
+/** Time on one task over a day, week or month, counting the days it was moved from as the same task. */
+export function trackedIn(s, t, kind, key, now) {
+  const days = rangeDays(kind, key), a = atTime(days[0]), b = atTime(addDays(days.at(-1), 1)), mine = new Set([t.root || t.id, t.id, ...family(s, t).map((x) => x.id)]);
+  return allEntries(s, now).reduce((n, e) => n + (e.kind === "task" && mine.has(e.ref) ? overlap(e.start, e.end, a, b) : 0), 0);
+}
+
 export function wakingWindows(settings, key) {
   const a = atTime(key, settings.wakeStart), b = atTime(key, settings.wakeEnd);
   if (b > a) return [[a, b]];
@@ -250,6 +292,6 @@ export function calendarLink(t, key, zone = Intl.DateTimeFormat().resolvedOption
     if (zone) p.set("ctz", zone);
   } else p.set("dates", `${key}/${addDays(key, 1)}`.replaceAll("-", ""));
   if (t.repeat) p.set("recur", "RRULE:FREQ=WEEKLY;BYDAY=" + t.repeat.map((d) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][d]).join(","));
-  if (t.subs.length) p.set("details", t.subs.map((x) => "• " + x.title).join("\n"));
+  if (t.subs.length) p.set("details", t.subs.map((x) => "• " + [x.title, x.date, x.start].filter(Boolean).join(", ")).join("\n"));
   return "https://calendar.google.com/calendar/render?" + p;
 }

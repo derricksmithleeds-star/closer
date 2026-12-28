@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as S from "../js/store.js";
-import { createSync, merge, makeCode, readCode, cleanUrl, newKey, SYNC_KEY } from "../js/sync.js";
+import { createSync, merge, keepNotes, pages, makeCode, readCode, cleanUrl, newKey, SYNC_KEY } from "../js/sync.js";
 import { fakeSheet } from "./fake-sheet.js";
 
 const URL_ = "https://script.google.com/macros/s/AKfy-cb_1/exec", KEY = newKey(), DAY = "2026-12-28";
@@ -167,4 +167,19 @@ test("a device on the old version can't wipe notes, and gets them once it update
 test("an updated device reads the Sheet again even when nothing has changed there", async () => {
   const sheet = fakeSheet(KEY), a = device(sheet), b = device(sheet); a.state.labels.push(noted("one")); await a.join(); await b.join();
   forget(b); assert.equal(b.state.labels[0].notes, undefined); await b.sync.now(); assert.equal(b.state.labels[0].notes[0].text, "one");
+});
+
+test("an older version can't drop a subtask's own date, and finished tasks stay on the Sheet", () => {
+  const sub = { id: "a", title: "Buy shoes", start: "09:00", date: "2026-12-28" }, base = { labels: [], tasks: [{ id: "t", root: "r", subs: [sub] }] };
+  const old = { labels: [], tasks: [{ id: "t", subs: [{ id: "a", title: "Buy boots" }] }] };
+  assert.deepEqual(keepNotes(old, base).tasks[0], { id: "t", root: "r", subs: [{ ...sub, title: "Buy boots" }] });
+  const cleared = { labels: [], tasks: [{ id: "t", root: "r", subs: [{ ...sub, start: "", date: null }] }] };
+  assert.equal(keepNotes(cleared, base).tasks[0].subs[0].date, null);
+  const now = S.atTime("2026-12-28", "12:00"), s = S.blank(now);
+  s.tasks.push({ id: "t", title: "Shoes", area: "Health", mins: 30, start: "", repeat: null, date: "2026-12-28", from: "2026-12-28", until: null, subs: [sub] });
+  s.entries.push({ id: "e", kind: "task", ref: "t", name: "Old name", area: "Health", start: now - 90000, end: now });
+  S.toggleTask(s, "2026-12-28", s.tasks[0]);
+  const p = pages(s, now);
+  assert.deepEqual(p["Closer tasks"][1].slice(5), ["'Buy shoes (2026-12-28 09:00)", 1, "2026-12-28", "Finished", 1.5]);
+  assert.equal(p["Closer time"][1][4], "'Shoes");
 });
