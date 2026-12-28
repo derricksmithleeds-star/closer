@@ -352,7 +352,7 @@ export function calendarLink(t, key, zone = Intl.DateTimeFormat().resolvedOption
     p.set("dates", `${stamp(a)}/${stamp(a + t.mins * MIN)}`);
     if (zone) p.set("ctz", zone);
   } else p.set("dates", `${key}/${addDays(key, 1)}`.replaceAll("-", ""));
-  if (t.repeat) p.set("recur", "RRULE:FREQ=WEEKLY;BYDAY=" + t.repeat.map((d) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][d]).join(","));
+  if (t.repeat) p.set("recur", "RRULE:FREQ=WEEKLY;BYDAY=" + t.repeat.map((d) => ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][d]).join(",") + (t.until ? `;UNTIL=${addDays(t.until, -1).replaceAll("-", "")}T235959Z` : ""));
   if (t.subs.length) p.set("details", t.subs.map((x) => "• " + [x.title, x.date, x.start].filter(Boolean).join(", ")).join("\n"));
   return "https://calendar.google.com/calendar/render?" + p;
 }

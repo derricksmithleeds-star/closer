@@ -43,6 +43,7 @@ const isTyping = () => $("#view").contains(document.activeElement) && document.a
 const sync = createSync({
   get: () => state,
   set: (data) => { const { active, pomo } = state; state = S.normalise({ ...data, active, pomo }); store(); if (!ui.sheet && !isTyping()) keepPlace(render); },
+  added: (tasks, targets) => toast(`${[tasks && plural(tasks, "task"), targets && plural(targets, "target")].filter(Boolean).join(" and ")} added from your Sheet.`),
   changed: () => { const el = $("#sync-state"); if (el) el.innerHTML = syncState(); },
 }, localStore());
 if (!hadData) sync.fresh();
@@ -439,6 +440,8 @@ function viewSettings() {
       ${state.labels.length ? `<ul class="plain">${state.labels.map((l) => `<li><button data-act="label-edit" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><small>${plural(l.notes?.length || 0, "note")}</small></button></li>`).join("")}</ul>` : `<p class="soft">Labels are whatever pulls you away: a name, a team, an app.</p>`}</section>
     <section class="card"><h2>Google Sheet</h2>${state.example ? `<p class="soft">Clear the example data first, then you can connect a Sheet.</p>` : sync.on ? `<p class="soft" id="sync-state" role="status">${syncState()}</p><div class="btns">${btn("sync-now", "Save now")}${btn("sync-share", "Connect another device")}</div><div class="btns">${btn("sync-off", "Disconnect", "quiet")}</div>`
       : `<p class="soft">Keep your tasks and records in your own private Sheet, and share them between your phone and laptop.</p><div class="btns">${btn("sync-setup", "Connect a Sheet", "dark")}${btn("sync-join", "I have a connection code")}</div>`}</section>
+    ${sync.on && !state.example ? `<section class="card"><h2>Add from your Sheet</h2>${sync.canAdd ? `<p class="soft">Fill in a row on the <b>Add to Closer</b> page and tick <b>Ready</b>. Closer picks it up within a couple of minutes while it's open.</p>${sync.wrong ? `<p class="error">${plural(sync.wrong, "row")} on that page ${sync.wrong === 1 ? "needs" : "need"} fixing. The Status column says what's wrong.</p>` : ""}<div class="btns">${btn("sync-now", "Check now")}</div>`
+      : `<p class="soft">Type tasks and targets into your Sheet and they appear here. Your Sheet's script needs updating once first, on a computer. You won't have to reconnect anything.</p><div class="btns">${btn("script-step", "Update the script", "dark", 'data-v="0"')}</div>`}</section>` : ""}
     <section class="card"><h2>Your data</h2><p class="soft">${sync.on ? "A copy is kept in this browser too, so Closer works without a signal." : "Without a Sheet, everything stays in this browser only. Another browser, or the app on your home screen, starts empty."}</p><div class="btns">${btn("backup", "Copy a backup")}${btn("restore", "Restore")}</div>
       <div class="btns">${btn("wipe", "Delete everything", "quiet")}</div></section>
     <p class="fine">Verses are from the World English Bible, which is in the public domain. Each one shows its book, chapter and verse so you can read it in your own Bible.</p></div>`;
@@ -450,6 +453,15 @@ const targetSelect = (id, value, label, none) => {
   if (own?.reached) list.push(own); // still attached to one that's already reached
   return list.length ? `<label>${label}<select id="${id}"><option value="">${none}</option>${list.map((t) => `<option value="${esc(t.id)}" ${t.id === value ? "selected" : ""}>${esc(t.title)}</option>`).join("")}</select></label>` : "";
 };
+// One at a time, because the whole list at once is hard to follow while switching between windows.
+const SCRIPT_STEPS = [
+  "On your computer, open your Closer Google Sheet. In its menu choose <b>Extensions</b>, then <b>Apps Script</b>.",
+  "Copy the new script here. In Apps Script, click in the code, select all of it (Command and A), delete it, and paste the new one.",
+  "Press the <b>save icon</b> above the code.",
+  "At the top right press <b>Deploy</b>, then <b>Manage deployments</b>. Don't choose New deployment.",
+  "Press the <b>pencil</b>. Under <b>Version</b> choose <b>New version</b>, then press <b>Deploy</b>. If Google asks for permission, allow it.",
+  "That's it. Come back here and check.",
+];
 const SHEETS = {
   target: ({ id, draft: t, error }) => `<h1 id="sheet-title" tabindex="-1">${id ? "Edit target" : "Add a target"}</h1>
     <label>What are you working towards?<input id="g-title" maxlength="80" value="${esc(t.title)}" placeholder="A goal, a milestone" autocomplete="off"></label>
@@ -502,6 +514,14 @@ const SHEETS = {
     <div class="btns">${btn("sync-connect", busy ? "Connecting…" : "Connect", "dark", busy ? "disabled" : "")}</div>
     <p class="soft">Your Sheet stays private to your Google account. "Anyone" only lets Closer knock on the door, and the secret key inside the script is what opens it. Don't share the script or the address.</p>`,
 
+  update: ({ step, error, busy }) => {
+    const n = SCRIPT_STEPS.length, end = step === n - 1;
+    return `<h1 id="sheet-title" tabindex="-1">Step ${step + 1} <span>of ${n}</span></h1><p class="big-step">${SCRIPT_STEPS[step]}</p>
+      ${step === 1 ? `<div class="btns">${btn("sync-copy", "Copy the script")}</div>` : ""}
+      ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+      <div class="btns">${step ? btn("script-step", "Back", "", `data-v="${step - 1}"`) : ""}${end ? btn("script-check", busy ? "Checking…" : "Check it worked", "dark", busy ? "disabled" : "") : btn("script-step", "Next", "dark", `data-v="${step + 1}"`)}</div>`;
+  },
+
   join: ({ code, error, busy }) => `<h1 id="sheet-title" tabindex="-1">Use your connection code</h1><p>The code comes from your other device, usually your computer. Open Closer <b>there</b>, go to Settings and press <b>Connect another device</b>. Send the code to this device and paste it below.</p>
     <label>Connection code<input id="y-code" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(code)}" placeholder="closer:…"></label>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
@@ -510,7 +530,7 @@ const SHEETS = {
   task: ({ id, day }) => {
     const t = taskBy(id), d = S.dayState(state, day, id), used = S.trackedIn(state, t, "day", day, now()), live = state.active?.kind === "task" && state.active.ref === id;
     return `<h1 id="sheet-title" tabindex="-1">${esc(t.title)}</h1>
-      <div class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${t.start ? `${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}` : "Any time"}</span><span>${mins(used)} of ${mins(t.mins * MIN)}</span><span>${t.repeat ? daysText(t.repeat) : fmt(day, { weekday: "long", day: "numeric", month: "short" })}</span>${partOfTarget(t)}</div>
+      <div class="facts"><span class="pill ${areaClass(t.area)}">${t.area}</span><span>${t.start ? `${t.start} to ${S.clock(S.atTime(day, t.start) + t.mins * MIN)}` : "Any time"}</span><span>${mins(used)} of ${mins(t.mins * MIN)}</span><span>${t.repeat ? daysText(t.repeat) + (t.until ? ` until ${fmt(S.addDays(t.until, -1), { day: "numeric", month: "short" })}` : "") : fmt(day, { weekday: "long", day: "numeric", month: "short" })}</span>${partOfTarget(t)}</div>
       ${t.subs.length ? subsList(t, day, d) : ""}
       <div class="btns">${d.done ? "" : btn("ask-done", "It's finished", "", `data-id="${esc(id)}" data-day="${day}"`)}${!d.done && (day === today() || S.subsDue(state, today()).some((x) => x.t === t)) ? (live ? btn("goto", "Open timer", "dark", 'data-v="focus"') : btn("start", `${icon("play")} Start`, "dark", `data-id="${esc(id)}" data-day="${day}"`)) : ""}</div>
       <div class="btns">${btn("edit", `${icon("edit")} Edit`, "", `data-id="${esc(id)}" data-day="${day}"`)}${S.isOpen(d) ? btn("stuck", "I'm stuck", "", `data-id="${esc(id)}" data-day="${day}"`) : ""}</div>
@@ -523,7 +543,8 @@ const SHEETS = {
     <div class="field"><span>Area of life</span>${chips("e-area", AREAS.map((a) => [a, a]), t.area, "Area of life")}</div>
     <div class="pair"><label>Start time <small>optional</small><input type="time" id="e-start" value="${t.start}"></label><label>Minutes needed<input type="number" inputmode="numeric" min="1" max="960" id="e-mins" value="${esc(t.mins)}"></label></div>
     <div class="field"><span>When</span>${seg("e-repeat", [["once", "Just this day"], ["weekly", "Repeats"]], t.repeat ? "weekly" : "once", "When")}
-      ${t.repeat ? `<div class="days" role="group" aria-label="Days it repeats">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button data-act="e-day" data-v="${d}" aria-pressed="${t.repeat.includes(d)}" aria-label="${S.DAY_NAMES[d]}">${S.DAY_NAMES[d].slice(0, 2)}</button>`).join("")}</div>` : `<label><input type="date" id="e-date" aria-label="Date" value="${t.date || ui.sheet.day}"></label>`}${id && t.repeat ? "<small>Changes apply to every day it repeats.</small>" : ""}</div>
+      ${t.repeat ? `<div class="days" role="group" aria-label="Days it repeats">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button data-act="e-day" data-v="${d}" aria-pressed="${t.repeat.includes(d)}" aria-label="${S.DAY_NAMES[d]}">${S.DAY_NAMES[d].slice(0, 2)}</button>`).join("")}</div>` : `<label><input type="date" id="e-date" aria-label="Date" value="${t.date || ui.sheet.day}"></label>`}${id && t.repeat ? "<small>Changes apply to every day it repeats.</small>" : ""}
+      ${t.repeat ? `<label>Until <small>optional, the last day</small><input type="date" id="e-until" value="${t.until ? S.addDays(t.until, -1) : ""}"></label>` : ""}</div>
     ${targetSelect("e-target", t.target, "Part of a target", "None")}
     <div class="field"><span>Subtasks ${t.subs.length ? `<small>${Math.round(100 / t.subs.length)}% each</small>` : "<small>optional</small>"}</span>
       ${t.subs.map((x, i) => `<div class="subedit"><input id="e-sub-${i}" data-subi="${i}" maxlength="80" value="${esc(x.title)}" aria-label="Subtask ${i + 1}">${round("e-unsub", "close", `Remove subtask ${i + 1}`, `data-v="${i}"`)}</div>
@@ -763,6 +784,7 @@ function readDraft() {
   const t = ui.sheet.draft;
   Object.assign(t, { title: val("e-title"), start: val("e-start"), mins: val("e-mins") });
   if ($("#e-date")) t.date = val("e-date");
+  if ($("#e-until")) t.until = val("e-until") ? S.addDays(val("e-until"), 1) : null;
   if ($("#e-target")) t.target = val("e-target") || null;
   sheetEl.querySelectorAll("[data-subi]").forEach((i) => { const x = t.subs[i.dataset.subi], n = i.dataset.subi; x.title = i.value.trim(); if ($(`#e-substart-${n}`)) x.start = val(`e-substart-${n}`); if ($(`#e-subdate-${n}`)) x.date = val(`e-subdate-${n}`); if ($(`#e-subtarget-${n}`)) x.target = val(`e-subtarget-${n}`) || null; });
   return t;
@@ -862,11 +884,11 @@ const ACTIONS = {
   "e-unsub": (d) => { readDraft().subs.splice(+d.v, 1); drawSheet(); },
   "e-save": () => {
     const t = readDraft(), { id, day } = ui.sheet, m = Math.round(+t.mins);
-    const error = !t.title ? "Give the task a name." : !(m >= 1 && m <= 960) ? "Enter how many minutes it needs, from 1 to 960." : t.repeat && !t.repeat.length ? "Choose at least one day." : !t.repeat && !t.date ? "Choose a date." : "";
+    const error = !t.title ? "Give the task a name." : !(m >= 1 && m <= 960) ? "Enter how many minutes it needs, from 1 to 960." : t.repeat && !t.repeat.length ? "Choose at least one day." : t.repeat && t.until && t.until <= (id && taskBy(id).repeat ? taskBy(id).from : day) ? "Until needs to be after the day it starts." : !t.repeat && !t.date ? "Choose a date." : "";
     if (error) { ui.sheet.error = error; drawSheet(); $(".error").scrollIntoView({ block: "center" }); return; }
-    const clean = { title: t.title, area: t.area, start: t.start, mins: m, repeat: t.repeat, date: t.repeat ? null : t.date, target: t.target || null, subs: t.subs.filter((x) => x.title).map((x) => ({ id: x.id, title: x.title, target: x.target && x.target !== t.target ? x.target : null, start: x.start || "", date: !t.repeat && x.date && x.date !== t.date ? x.date : null })) };
+    const clean = { title: t.title, area: t.area, start: t.start, mins: m, repeat: t.repeat, date: t.repeat ? null : t.date, until: (t.repeat && t.until) || null, target: t.target || null, subs: t.subs.filter((x) => x.title).map((x) => ({ id: x.id, title: x.title, target: x.target && x.target !== t.target ? x.target : null, start: x.start || "", date: !t.repeat && x.date && x.date !== t.date ? x.date : null })) };
     const saved = id ? S.editTask(state, id, day, clean) : null;
-    if (!id) state.tasks.push({ id: S.uid(), ...clean, from: clean.repeat ? day : clean.date, until: null });
+    if (!id) state.tasks.push({ id: S.uid(), ...clean, from: clean.repeat ? day : clean.date });
     if (!t.repeat && ui.view === "today") ui.day = t.date;
     if (saved && ui.focusTask === id) {
       const day = saved.date || today(), here = state.active?.ref === saved.id || S.tasksOn(state, today()).includes(saved) || S.subsDue(state, today()).some((x) => x.t === saved);
@@ -1051,7 +1073,17 @@ const ACTIONS = {
     if (!good) { Object.assign(ui.sheet, { code, error: "That isn't a full connection code. It starts with closer: and ends with /exec." }); return drawSheet(); }
     connect(good, { code });
   },
-  "sync-now": () => sync.now(),
+  "sync-now": async () => { if (await sync.now() && ui.view === "settings" && !ui.sheet) keepPlace(render); },
+  "script-step": (d) => openSheet("update", { step: +d.v }),
+  "script-check": async () => {
+    const sheet = Object.assign(ui.sheet, { busy: true, error: "" });
+    drawSheet();
+    const ok = await sync.now();
+    if (ui.sheet !== sheet) return;
+    if (ok && sync.canAdd) { closeSheet(); render(); return toast("It worked. Your Sheet has a new page called Add to Closer."); }
+    Object.assign(sheet, { busy: false, error: ok ? "Your Sheet is still using the old script. Go back to step 5 and make sure Version says New version before you press Deploy." : sync.problem });
+    drawSheet();
+  },
   "sync-share": () => copy(makeCode(sync), "Code copied. On the other device, open Settings and choose I have a connection code.", { title: "Connection code", note: "Copy this to your other device. It opens your data, so don't share it with anyone." }),
   "sync-off": () => { if (sync.waiting && !ui.sureOff) { ui.sureOff = true; return toast("Some changes aren't in your Sheet yet. Press Disconnect again to go ahead."); } ui.sureOff = false; sync.disconnect(); render(); toast("Disconnected. Your Sheet and this device both keep their copies."); },
   restore: () => openSheet("text", { mode: "paste", value: "" }),

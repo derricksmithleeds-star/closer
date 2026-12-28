@@ -13,7 +13,7 @@ A phone-first web app for planning each day, staying in the present and seeing w
 ## Privacy
 What you enter stays in your browser. If you connect a Google Sheet (Settings, Connect a Sheet), it is also saved to that Sheet, in your own Google account, through a small script you add to it. The Sheet's address and key are kept only in your browser and in your Sheet. Never commit them here.
 
-The Sheet has pages to read (tasks, targets, time, notes and days) and one data page that Closer uses. Edit things in Closer, not in the Sheet: the readable pages are rewritten on each save. A running timer stays on the device that started it.
+The Sheet has pages to read (tasks, targets, time, notes and days) and one data page that Closer uses. Edit things in Closer, not in the Sheet: the readable pages are rewritten on each save. To add tasks or targets from the Sheet, use its "Add to Closer" page: fill in a row and tick Ready. Closer takes each row once and writes what happened in Status. A running timer stays on the device that started it.
 
 ## Run it
 It is plain HTML, CSS and JavaScript with no build step. `npm start` serves it locally and `npm test` runs the tests. To host it, turn on GitHub Pages for the main branch.

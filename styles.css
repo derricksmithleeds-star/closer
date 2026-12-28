@@ -233,3 +233,4 @@ dialog[open]{animation:up .25s ease-out}@keyframes up{from{transform:translateY(
 .alert{z-index:4;padding-bottom:calc(100px + env(safe-area-inset-bottom));gap:10px}.alert .mini{justify-content:space-between}.alert .btn.big{min-height:64px}
 @media(min-width:900px){.alert{padding-bottom:26px}}
 .reasons{display:grid;gap:12px;margin-top:8px}.reasons li{display:grid;grid-template-columns:1fr auto;gap:5px 12px}.reasons i{grid-column:1/-1;height:8px;border-radius:0 4px 4px 0;background:var(--orange)}.card .sums{margin:10px 0}.card .sums div{background:rgba(27,24,21,.06)}.card h3{margin-top:14px}
+.big-step{font-size:21px;line-height:1.4}

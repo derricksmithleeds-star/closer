@@ -1,6 +1,7 @@
 // Keeps this device and the person's own Google Sheet in step.
 // The address and key of the Sheet live only in this browser. They must never be put in the repository.
 import { AREAS, MIN, blank, normalise, dateKey, addDays, clock, firstDay, daySummary, targetAt, targetSteps } from "./store.js";
+import { addPage, takeRows } from "./rows.js";
 
 export const SYNC_KEY = "closer.sync";
 const FORMAT = 4; // raise this when the saved data gains something older versions would drop
@@ -72,7 +73,7 @@ export function pages(s, now) {
     const d = daySummary(s, k, now);
     days.push([k, d.planned, d.done, ...AREAS.map((a) => minutes(d.areas[a])), minutes(d.lost), minutes(d.rest), d.total ? Math.round((d.good / d.total) * 100) : 0, d.total ? Math.round((d.lost / d.total) * 100) : 0, seconds(d.lost), d.times]);
   }
-  const status = (t, done) => { const d = s.days[t.date]?.[t.id] || {}; return t.repeat ? (t.until ? "Stopped" : "Repeats") : done.length ? "Finished" : d.moved ? "Moved" : d.letGo ? "Let go" : d.removed ? "Removed" : "To do"; };
+  const status = (t, done) => { const d = s.days[t.date]?.[t.id] || {}; return t.repeat ? (t.until && t.until <= dateKey(now) ? "Stopped" : "Repeats") : done.length ? "Finished" : d.moved ? "Moved" : d.letGo ? "Let go" : d.removed ? "Removed" : "To do"; };
   const targetName = (id) => id && (s.targets || []).find((t) => t.id === id)?.title;
   const doneOn = (id) => Object.keys(s.days).filter((k) => s.days[k]?.[id]?.done).sort();
   return {
@@ -95,6 +96,7 @@ export const sheetScript = (key) => `/**
  */
 const KEY = "${key}";
 const DATA = "Closer data (don't edit)";
+const SCRIPT = 2;
 
 function doGet() {
   return ContentService.createTextOutput("Your Sheet is ready. Copy this page's address and paste it into Closer.");
@@ -107,6 +109,11 @@ function doPost(e) {
     lock.waitLock(20000);
     const ask = JSON.parse(e.postData.contents);
     reply = ask.key === KEY ? answer(ask) : { error: "key" };
+    if (!reply.error) {
+      reply.script = SCRIPT;
+      const saved = !reply.conflict && reply.data === undefined;
+      try { if (ask.add) reply.rows = added(ask.add, (saved && ask.marks) || []); } catch (err) { reply.addError = String(err); } // saving must work whatever happens on that page
+    }
   } catch (err) {
     reply = { error: String(err) };
   } finally {
@@ -136,6 +143,65 @@ function answer(ask) {
     page.getRange(1, 1, 1, ask.pages[name][0].length).setFontWeight("bold");
   });
   return { rev: rev + 1 };
+}
+
+/**
+ * The page for adding tasks and targets. It belongs to the person: only the Ready, Status and hidden cells of a row are ever written.
+ * Returns the rows that are ticked and not added yet.
+ */
+function added(spec, marks) {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  let page = book.getSheetByName(spec.name);
+  const fresh = !page;
+  if (fresh) page = book.insertSheet(spec.name, 0);
+  const wide = page.getLastColumn(), have = wide ? page.getRange(1, 1, 1, wide).getValues()[0].map((v) => String(v).trim()) : [];
+  spec.columns.forEach((c) => { if (have.indexOf(c.name) < 0) { have.push(c.name); column(page, have.length, c); } });
+  if (fresh) {
+    page.setFrozenRows(1);
+    page.getRange(2, 1, spec.examples.length, have.length).setValues(spec.examples.map((x) => have.map((name) => (name === "Ready" ? false : x[name] || ""))));
+  }
+  const last = page.getLastRow();
+  if (last < 2) return [];
+  const at = (name) => have.indexOf(name), range = page.getRange(2, 1, last - 1, have.length), values = range.getValues(), shown = range.getDisplayValues(), zone = book.getSpreadsheetTimeZone();
+  const seen = {}, found = [];
+  values.forEach((v, i) => {
+    let id = String(v[at("Closer ID")]), status = String(v[at("Status")]), was = String(v[at("Added as")]);
+    if (!id && v[at("Ready")] !== true) return;
+    const put = (name, value) => page.getRange(i + 2, at(name) + 1).setValue(value), cells = {};
+    spec.columns.forEach((c) => {
+      if (c.own || c.name === "Ready") return;
+      const x = v[at(c.name)];
+      cells[c.name] = x instanceof Date ? (c.kind === "date" ? Utilities.formatDate(x, zone, "yyyy-MM-dd") : shown[i][at(c.name)]) : String(x).trim();
+    });
+    const typed = JSON.stringify(cells), mark = !seen[id] && marks.filter((m) => m.id === id)[0];
+    if (mark) {
+      put("Status", status = mark.status);
+      if (mark.was) put("Added as", was = mark.was);
+    }
+    const done = status.indexOf("Added") === 0;
+    if (id && (seen[id] || (done && was !== typed))) { // a copied row, or one changed after it was added
+      put("Closer ID", ""); put("Added as", ""); put("Ready", false);
+      put("Status", seen[id] ? "Copied. Tick Ready when you've changed it." : "Changed after it was added. Make changes in Closer, or tick Ready to add this as a new one.");
+      return;
+    }
+    if (id) seen[id] = true;
+    if (done || v[at("Ready")] !== true || !cells.Name) return;
+    if (!id) put("Closer ID", id = "row-" + Utilities.getUuid().slice(0, 13));
+    found.push({ id: id, status: status, was: typed, cells: cells });
+  });
+  return found;
+}
+
+function column(page, n, c) {
+  if (page.getMaxColumns() < n) page.insertColumnsAfter(page.getMaxColumns(), n - page.getMaxColumns());
+  page.getRange(1, n).setValue(c.name).setNote(c.note || "").setFontWeight("bold");
+  if (c.width) page.setColumnWidth(n, c.width);
+  const cells = page.getRange(2, n, page.getMaxRows() - 1, 1), rule = SpreadsheetApp.newDataValidation();
+  if (c.kind === "check") cells.insertCheckboxes();
+  if (c.kind === "list") cells.setDataValidation(rule.requireValueInList(c.list, true).build());
+  if (c.kind === "date") cells.setNumberFormat("ddd d mmm yyyy").setDataValidation(rule.requireDate().setAllowInvalid(true).build());
+  if (c.kind === "text") cells.setNumberFormat("@").setWrap(true); // plain text, so nothing typed is turned into something else
+  if (c.hidden) page.hideColumns(n);
 }
 
 /** Writes the rows first and clears what's left over after, so the page is never empty in between. */
@@ -175,6 +241,9 @@ export function createSync(app, store, send = post) {
     get on() { return !!conf?.url; },
     get key() { return conf?.key; },
     get url() { return conf?.url; },
+    /** True once the Sheet runs a script that can read the page for adding. */
+    get canAdd() { return conf?.script >= 2; },
+    get wrong() { return conf?.wrong || 0; },
     get savedAt() { return conf?.savedAt || 0; },
     get waiting() { return me.on && !same(shared(app.get()), conf.base); },
     prepare() { if (!conf) { conf = { key: newKey(), format: FORMAT }; keep(); } return conf.key; },
@@ -212,9 +281,10 @@ export function createSync(app, store, send = post) {
     return r;
   }
   async function round(c) {
+    let marks = [];
     for (let i = 0; i < 6; i++) {
       const sent = shared(app.get()), dirty = !same(sent, c.base) && c.rev >= 0;
-      const r = await ask(c, dirty ? { op: "save", rev: c.rev, data: JSON.stringify(sent), pages: pages(app.get(), Date.now()) } : { op: "load", rev: c.rev });
+      const r = await ask(c, { ...(dirty ? { op: "save", rev: c.rev, data: JSON.stringify(sent), pages: pages(app.get(), Date.now()) } : { op: "load", rev: c.rev }), add: addPage(Date.now()), ...(marks.length ? { marks } : {}) });
       if (c !== conf) return; // disconnected, or connected to another Sheet, while waiting
       if (r.data === undefined) { // saved, or nothing new
         if (dirty) c.base = sent;
@@ -229,7 +299,18 @@ export function createSync(app, store, send = post) {
         app.set(structuredClone(keepNotes(c.base ? merge(c.base, mine, theirs) : firstMerge(mine, theirs), mine, c.base))); // a copy: the app changes its data in place, and `base` must not move with it
         c.base = theirs; c.rev = r.rev;
       }
-      if (same(shared(app.get()), c.base)) { c.savedAt = Date.now(); keep(); return; }
+      c.script = r.script || 1;
+      marks = [];
+      if (r.rows) { // what was added on the Sheet is saved first and marked in the same step, so a row is never taken twice
+        const got = takeRows(app.get(), r.rows, Date.now());
+        marks = got.marks; c.wrong = got.wrong;
+        if (got.tasks.length || got.targets.length) {
+          const s = shared(app.get());
+          app.set(structuredClone({ ...s, tasks: [...s.tasks, ...got.tasks], ...(got.targets.length ? { targets: [...(s.targets || []), ...got.targets] } : {}) }));
+          app.added?.(got.tasks.length, got.targets.length);
+        }
+      }
+      if (!marks.length && same(shared(app.get()), c.base)) { c.savedAt = Date.now(); keep(); return; }
       keep();
     }
     again = true;
