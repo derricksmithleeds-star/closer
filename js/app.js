@@ -85,6 +85,7 @@ const ICONS = {
   progress: '<path d="M5 20v-6M12 20V4M19 20v-9"/>',
   settings: '<path d="M4 8h9M17.5 8H20M4 16h2.5M11 16h9"/><circle cx="15" cy="8" r="2.4"/><circle cx="8.7" cy="16" r="2.4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', left: '<path d="m14.5 5-7 7 7 7"/>', right: '<path d="m9.5 5 7 7-7 7"/>', down: '<path d="m6 9.5 6 6 6-6"/>',
+  up: '<path d="m6 14.5 6-6 6 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>', play: '<path d="M8 5.5v13l10.5-6.5Z" fill="currentColor"/>', pause: '<path d="M9 6v12M15 6v12"/>', check: '<path d="m5.5 12.5 4.5 4.5 8.5-10"/>',
   sun: '<circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 3.5v1.5M12 19v1.5M3.5 12H5M19 12h1.5M6 6l1 1M17 17l1 1M18 6l-1 1M7 17l-1 1"/>', edit: '<path d="M5 19h3.5L19 8.5 15.5 5 5 15.5Z"/>',
 };
@@ -109,7 +110,7 @@ function lostCard(key) {
   return `<section class="lost" aria-label="Distractions"><h2>Distracted ${isToday ? "today" : dayName(key).toLowerCase() === "yesterday" ? "yesterday" : `on ${fmt(key, { weekday: "long" })}`}</h2>
     <p class="total"><b ${isToday ? "data-lost" : ""}>${counter(r.lost)}</b><span>${plural(r.times, "time")}<br>${pct(r.lost, r.total)} of your day</span></p>
     ${rows.length ? `<ul>${rows.map((l) => { const on = l.id === live, can = isToday && labelBy(l.id); return `<li><button ${can ? `data-act="${on ? "goto" : "label-start"}" data-v="focus" data-id="${esc(l.id)}"` : "disabled"} class="${on ? "on" : ""}" ${can ? `aria-label="${esc(l.name)}, ${exact(l.ms)}, ${plural(l.times, "time")}. ${on ? "Running" : "Start timing"}"` : ""}><i aria-hidden="true">${can ? icon(on ? "focus" : "play") : ""}</i><span>${esc(l.name)}<small>${on ? "Running now" : l.times ? plural(l.times, "time") : "Not yet today"}</small></span><b ${isToday ? `data-lost-id="${esc(l.id)}"` : ""}>${counter(l.ms)}</b></button></li>`; }).join("")}</ul>` : ""}
-    ${isToday ? `<div class="btns">${live ? btn("back", "I'm back", "white") : btn(state.labels.length ? "distracted" : "label-new", state.labels.length ? "Something else" : "Name a distraction", "glass")}</div>` : ""}</section>`;
+    ${isToday && ui.view === "today" ? `<div class="btns">${live ? btn("back", "I'm back", "white") : btn(state.labels.length ? "distracted" : "label-new", state.labels.length ? "Something else" : "Name a distraction", "glass")}</div>` : ""}</section>`;
 }
 
 /* ---------- today ---------- */
@@ -222,13 +223,22 @@ function viewDistracted(a) {
   return `<div class="away"><header class="top"><h1>${esc(a.name)} <span>has had your attention for</span></h1></header>
     ${digitsHtml(now() - a.start)}
     <p class="sum">Distracted today <b data-lost>${counter(S.daySummary(state, today(), now()).lost)}</b></p>
+    ${notesCard(label)}
     <p class="say">${m.say}</p>
     ${verseCard(pickVerse(about, n))}
     <div class="do"><h2>One small thing</h2><p>${m.act}</p></div>
-    <div class="btns">${btn("another", "Another verse", "glass")}${btn("back", "I'm back", "white")}</div>
     ${lostCard(today())}
     <p class="fine">A new verse comes every five minutes while this is open. The time is being recorded, not judged.</p>
+    <div class="btns stay">${btn("another", "Another verse", "glass")}${btn("back", "I'm back", "white")}</div>
   </div>`;
+}
+
+/** The person's own words for this label, all of them, every time. */
+function notesCard(label) {
+  if (!label) return "";
+  const list = label.notes || [], add = btn("notes", list.length ? "Add a note" : "Write my first note", list.length ? "small glass" : "white", `data-id="${esc(label.id)}" data-add="1"`);
+  if (!list.length) return `<section class="notes none"><h2>Tell yourself the truth about this</h2><p>Write down why you don't need to think or worry about ${esc(label.name)}. You'll see it here every time.</p>${add}</section>`;
+  return `<section class="notes" aria-label="Your notes to yourself"><h2>Remember</h2><ul>${list.map((n) => `<li>${esc(n.text)}</li>`).join("")}</ul><div class="btns">${add}${btn("notes", "Change or reorder", "small glass", `data-id="${esc(label.id)}"`)}</div></section>`;
 }
 
 /* ---------- progress ---------- */
@@ -296,7 +306,7 @@ function viewSettings() {
     <section class="card"><h2>Pomodoro</h2><div class="pair"><label>Minutes on<input type="number" inputmode="numeric" min="1" max="180" id="work" data-set="work" value="${s.work}"></label><label>Minutes off<input type="number" inputmode="numeric" min="1" max="60" id="rest" data-set="rest" value="${s.rest}"></label></div>
       <label class="switch"><input type="checkbox" id="sound" data-set="sound" ${s.sound ? "checked" : ""}><span>Play a soft sound when a session ends</span></label></section>
     <section class="card"><header class="row"><h2>Distraction labels</h2>${btn("label-edit", "Add label", "small dark")}</header>
-      ${state.labels.length ? `<ul class="plain">${state.labels.map((l) => `<li><button data-act="label-edit" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><small>${ABOUTS[l.about] || ABOUTS.other}</small></button></li>`).join("")}</ul>` : `<p class="soft">Labels are whatever pulls you away: a name, a team, an app.</p>`}</section>
+      ${state.labels.length ? `<ul class="plain">${state.labels.map((l) => `<li><button data-act="label-edit" data-id="${esc(l.id)}"><span>${esc(l.name)}</span><small>${plural(l.notes?.length || 0, "note")}</small></button></li>`).join("")}</ul>` : `<p class="soft">Labels are whatever pulls you away: a name, a team, an app.</p>`}</section>
     <section class="card"><h2>Google Sheet</h2>${state.example ? `<p class="soft">Clear the example data first, then you can connect a Sheet.</p>` : sync.on ? `<p class="soft" id="sync-state" role="status">${syncState()}</p><div class="btns">${btn("sync-now", "Save now")}${btn("sync-share", "Connect another device")}</div><div class="btns">${btn("sync-off", "Disconnect", "quiet")}</div>`
       : `<p class="soft">Keep your tasks and records in your own private Sheet, and share them between your phone and laptop.</p><div class="btns">${btn("sync-setup", "Connect a Sheet", "dark")}${btn("sync-join", "I have a connection code")}</div>`}</section>
     <section class="card"><h2>Your data</h2><p class="soft">${sync.on ? "A copy is kept in this browser too, so Closer works without a signal." : "Without a Sheet, everything stays in this browser only. Another browser, or the app on your home screen, starts empty."}</p><div class="btns">${btn("backup", "Copy a backup")}${btn("restore", "Restore")}</div>
@@ -365,13 +375,18 @@ const SHEETS = {
     <label>What do you want to call it?<input id="l-name" maxlength="40" autocomplete="off" value="${esc(text)}" placeholder="A name, a team, an app"></label>
     <div class="field"><span>What is it mostly about?</span>${chips("l-about", Object.entries(ABOUTS), about, "What is it about")}<small>This only helps choose the right verses.</small></div>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
-    <div class="btns">${btn("label-save", then ? "Start timing" : "Save", "dark")}</div>
+    <div class="btns">${id ? btn("notes", `Notes to myself (${labelBy(id)?.notes?.length || 0})`, "", `data-id="${esc(id)}"`) : ""}${btn("label-save", then ? "Start timing" : "Save", "dark")}</div>
     ${id ? `<div class="btns">${btn("label-delete", "Delete label", "quiet")}</div>` : ""}`,
 
-  back: ({ label, ms, resume }) => {
+  notes: ({ id, draft }) => `<h1 id="sheet-title" tabindex="-1">Notes to myself <span>about ${esc(labelBy(id)?.name)}</span></h1>
+    <p>Why don't you need to think or worry about this? Write as many as you like. They all show, in this order, every time you use this label.</p>
+    ${draft.map((n, i) => `<div class="noteedit"><textarea id="n-${i}" data-notei="${i}" rows="3" maxlength="600" aria-label="Note ${i + 1}">${esc(n.text)}</textarea><span>${round("n-up", "up", `Move note ${i + 1} up`, `data-v="${i}" ${i ? "" : "disabled"}`)}${round("n-drop", "close", `Delete note ${i + 1}`, `data-v="${i}"`)}</span></div>`).join("")}
+    <div class="btns">${btn("n-add", "Add another note")}${btn("n-save", "Save", "dark")}</div>`,
+
+  back: ({ label, ref, ms, resume }) => {
     const t = resume && taskBy(resume.ref), next = t || S.tasksOn(state, today()).find((x) => S.isOpen(S.dayState(state, today(), x.id)));
     return `<h1 id="sheet-title" tabindex="-1">Welcome back. <span>${exact(ms)} recorded for ${esc(label)}</span></h1><p>That makes ${exact(S.daySummary(state, today(), now()).lost)} today. You noticed, and you came back. That's what matters. What's next?</p>
-      <div class="btns up">${next ? btn(t ? "resume" : "start", `${t ? "Back to" : "Start"} ${esc(next.title)}`, "dark big", t ? `data-id="${esc(t.id)}" data-day="${resume.day}" data-mode="${esc(resume.mode)}"` : `data-id="${esc(next.id)}" data-day="${today()}"`) : ""}${btn("pause-break", "Take a proper break", "big")}${btn("close", "Nothing just now", "quiet")}</div>`;
+      <div class="btns up">${next ? btn(t ? "resume" : "start", `${t ? "Back to" : "Start"} ${esc(next.title)}`, "dark big", t ? `data-id="${esc(t.id)}" data-day="${resume.day}" data-mode="${esc(resume.mode)}"` : `data-id="${esc(next.id)}" data-day="${today()}"`) : ""}${btn("pause-break", "Take a proper break", "big")}${labelBy(ref) ? btn("notes", "Add a note for next time", "big", `data-id="${esc(ref)}" data-add="1"`) : ""}${btn("close", "Nothing just now", "quiet")}</div>`;
   },
 
   stuck: ({ id, day, node, opened }) => {
@@ -431,7 +446,7 @@ function drawSheet(focus) {
 }
 function closeSheet() { ui.sheet = null; if (sheetEl.open) sheetEl.close(); }
 sheetEl.addEventListener("cancel", (e) => { e.preventDefault(); if (!["welcome", "left"].includes(ui.sheet?.name)) ACTIONS.close(); });
-sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "label", "log"].includes(ui.sheet?.name)) ACTIONS.close(); });
+sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl && !["welcome", "left", "editor", "label", "log", "notes"].includes(ui.sheet?.name)) ACTIONS.close(); });
 
 /* ---------- toast and sound ---------- */
 let toastTimer, undo = null;
@@ -594,7 +609,11 @@ function forget(id) { // a one-off task that's deleted takes its ticks with it; 
 
 const ACTIONS = {
   goto: (d) => go(d.v),
-  close: () => { ui.resume = null; closeSheet(); render(); if (!state.welcomed) openSheet("welcome"); },
+  close: () => {
+    if (ui.sheet?.name === "notes") return ACTIONS["n-save"](); // closing never throws away what was written
+    ui.resume = null; closeSheet(); render();
+    if (!state.welcomed) openSheet("welcome");
+  },
   undo: () => { $("#toast").classList.remove("on"); undo?.(); undo = null; },
   day: (d) => { ui.day = d.v; render(); },
   new: () => edit(null, ui.view === "today" ? ui.day : today()),
@@ -667,8 +686,25 @@ const ACTIONS = {
     closeSheet(); render(); toast("Label saved.");
   },
   "label-delete": () => { const say = undoable("Label deleted. Time already recorded is kept."), id = ui.sheet.id; state.labels = state.labels.filter((l) => l.id !== id); closeSheet(); commit(); say(); },
+  notes: (d) => {
+    const from = ui.sheet?.name === "back" ? { ...ui.sheet } : null, draft = structuredClone(labelBy(d.id).notes || []);
+    if (d.add || !draft.length) draft.push({ id: S.uid(), text: "" });
+    openSheet("notes", { id: d.id, draft, from });
+    if (d.add) { const el = $(`#n-${draft.length - 1}`); el.focus(); el.scrollIntoView({ block: "center" }); }
+  },
+  "n-add": () => { const list = readNotes(); list.push({ id: S.uid(), text: "" }); drawSheet(); $(`#n-${list.length - 1}`).focus(); },
+  "n-up": (d) => { const list = readNotes(), i = +d.v; list.splice(i - 1, 0, ...list.splice(i, 1)); drawSheet(); },
+  "n-drop": (d) => { readNotes().splice(+d.v, 1); drawSheet(); },
+  "n-save": () => {
+    const list = readNotes().filter((n) => n.text), { id, from } = ui.sheet, l = labelBy(id);
+    const before = l?.notes || [], changed = JSON.stringify(before) !== JSON.stringify(list), say = undoable(list.length < before.length ? "Note deleted." : "Notes saved.");
+    if (l && changed) l.notes = list;
+    closeSheet(); commit();
+    if (changed) say();
+    if (from) { const { name, ...props } = from; openSheet(name, props); }
+  },
   another: () => { ui.verse++; render(); },
-  back: () => { const a = state.active, ms = now() - a.start; S.closeActive(state, now(), { back: true }); ui.resume = a.resume; commit(); openSheet("back", { label: a.name, ms, resume: a.resume }); },
+  back: () => { const a = state.active, ms = now() - a.start; S.closeActive(state, now(), { back: true }); ui.resume = a.resume; commit(); openSheet("back", { label: a.name, ref: a.ref, ms, resume: a.resume }); },
 
   stuck: (d) => openSheet("stuck", { id: d.id, day: d.day, node: "root" }),
   "stuck-go": (d) => openSheet("stuck", { ...ui.sheet, node: d.v, opened: false }),
@@ -772,6 +808,7 @@ async function connect(details, fields) {
   sync.unlink();
   if (ui.sheet === sheet) { Object.assign(sheet, { busy: false, error }); drawSheet(); }
 }
+function readNotes() { const list = ui.sheet.draft; sheetEl.querySelectorAll("[data-notei]").forEach((t) => (list[t.dataset.notei].text = t.value.trim())); return list; }
 function readLog() { Object.assign(ui.sheet, { what: val("g-what"), start: val("g-start"), len: val("g-len"), sec: val("g-sec") }); }
 
 document.addEventListener("click", (e) => {

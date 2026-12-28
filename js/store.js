@@ -64,7 +64,9 @@ export function normalise(raw) {
     date: isKey(t.date) ? t.date : null, from: isKey(t.from) ? t.from : s.createdOn, until: isKey(t.until) ? t.until : null,
     subs: list(t.subs).map((x) => ({ id: String(x.id), title: String(x.title) })),
   })).filter((t) => t.repeat?.length || t.date);
-  s.labels = list(raw.labels).filter((l) => l.id && l.name).map((l) => ({ id: String(l.id), name: String(l.name), about: String(l.about || "other") }));
+  s.labels = list(raw.labels).filter((l) => l.id && l.name).map((l) => ({ id: String(l.id), name: String(l.name), about: String(l.about || "other"),
+    // Left out when absent, which is how data saved before notes existed is told apart from "all notes deleted".
+    ...(Array.isArray(l.notes) ? { notes: list(l.notes).filter((n) => n.id && n.text).map((n) => ({ id: String(n.id), text: String(n.text) })) } : {}) }));
   s.entries = list(raw.entries).filter((e) => ["task", "label", "break"].includes(e.kind) && e.end > e.start)
     .map((e) => ({ id: String(e.id || uid()), kind: e.kind, ref: String(e.ref || ""), name: String(e.name || ""), area: AREAS.includes(e.area) ? e.area : null, start: +e.start, end: +e.end, back: !!e.back }));
   for (const f of ["days", "asked", "reviewed"]) if (isObj(raw[f])) s[f] = raw[f];

@@ -136,3 +136,35 @@ test("the Sheet shows distractions in seconds, and a Sheet filled by an older ve
   assert.equal(old[0][7], "Seconds"); assert.equal(old[1][7], 12); assert.equal(old[1][3], 0.2);
   const b = device(sheet); await b.join(); assert.equal(b.state.entries[0].end - b.state.entries[0].start, 12000);
 });
+
+const noted = (...texts) => ({ id: "l", name: "Sam", about: "other", notes: texts.map((t) => ({ id: t, text: t })) });
+/** What a version from before notes existed does to the data it loads. */
+const forget = (d) => { d.state.labels.forEach((l) => delete l.notes); const c = JSON.parse(d.mem.get(SYNC_KEY)); c.base?.labels.forEach((l) => delete l.notes); delete c.format; d.mem.set(SYNC_KEY, JSON.stringify(c)); d.sync.reload(); };
+
+test("notes, their order and their removal reach the other device", async () => {
+  const sheet = fakeSheet(KEY), a = device(sheet), b = device(sheet); a.state.labels.push(noted("one", "two")); await a.join(); await b.join();
+  assert.deepEqual(b.state.labels[0].notes.map((n) => n.text), ["one", "two"]);
+  assert.deepEqual(sheet.tabs.get("Closer notes").cells[1], ["Sam", "one"]);
+  b.state.labels[0].notes.reverse(); await b.sync.now(); await a.sync.now(); assert.deepEqual(a.state.labels[0].notes.map((n) => n.text), ["two", "one"]);
+  a.state.labels[0].notes = []; await a.sync.now(); await b.sync.now(); assert.deepEqual(b.state.labels[0].notes, []);
+});
+
+test("notes added on both devices at once are all kept", async () => {
+  const sheet = fakeSheet(KEY), a = device(sheet), b = device(sheet); a.state.labels.push(noted("one")); await a.join(); await b.join();
+  a.state.labels[0].notes.push({ id: "a", text: "a" }); b.state.labels[0].notes.push({ id: "b", text: "b" });
+  await a.sync.now(); await b.sync.now(); await a.sync.now();
+  for (const d of [a, b]) assert.equal(ids(d.state.labels[0].notes), "a,b,one");
+});
+
+test("a device on the old version can't wipe notes, and gets them once it updates", async () => {
+  const sheet = fakeSheet(KEY), a = device(sheet), b = device(sheet); a.state.labels.push(noted("one")); await a.join(); await b.join();
+  const cell = sheet.tabs.get("Closer data (don't edit)").cells, saved = JSON.parse(cell[1][0].slice(1));
+  delete saved.labels[0].notes; saved.entries.push(entry("old")); cell[1][0] = "~" + JSON.stringify(saved); cell[0][0] = "~" + (Number(cell[0][0].slice(1)) + 1); // the old version saves
+  await a.sync.now(); assert.equal(a.state.labels[0].notes[0].text, "one"); assert.equal(ids(a.state.entries), "old");
+  forget(b); await b.sync.now(); assert.equal(b.state.labels[0].notes[0].text, "one");
+});
+
+test("an updated device reads the Sheet again even when nothing has changed there", async () => {
+  const sheet = fakeSheet(KEY), a = device(sheet), b = device(sheet); a.state.labels.push(noted("one")); await a.join(); await b.join();
+  forget(b); assert.equal(b.state.labels[0].notes, undefined); await b.sync.now(); assert.equal(b.state.labels[0].notes[0].text, "one");
+});

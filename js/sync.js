@@ -3,6 +3,7 @@
 import { AREAS, MIN, blank, normalise, dateKey, addDays, clock, firstDay, daySummary } from "./store.js";
 
 export const SYNC_KEY = "closer.sync";
+const FORMAT = 2; // raise this when the saved data gains something older versions would drop
 const URL_RULE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
 
 /* ---------- what is shared ---------- */
@@ -44,6 +45,10 @@ export function merge(base, mine, theirs) {
   }
   return mine;
 }
+/** A device still running a version from before notes existed drops them when it saves. Put them back. */
+export function keepNotes(merged, ...known) {
+  return { ...merged, labels: merged.labels.map((l) => (l.notes ? l : { ...l, ...known.flatMap((k) => k?.labels || []).filter((x) => x.id === l.id && x.notes).slice(0, 1).map((x) => ({ notes: x.notes }))[0] })) };
+}
 /** First contact between this device and a Sheet that already has data: keep both, and use the Sheet's settings. */
 export function firstMerge(mine, theirs) {
   const out = merge({ ...blank(), settings: mine.settings, createdOn: mine.createdOn, welcomed: mine.welcomed, days: {}, asked: {}, reviewed: {} }, mine, theirs);
@@ -67,6 +72,7 @@ export function pages(s, now) {
       ...s.tasks.map((t) => { const d = doneOn(t.id); return [text(t.title), t.area, text(when(t)), text(t.start), t.mins, text(t.subs.map((x) => x.title).join(", ")), d.length, d.at(-1) || ""]; })],
     "Closer time": [["Date", "Started", "Ended", "Minutes", "What", "Kind", "Area", "Seconds"],
       ...[...s.entries].sort((a, b) => b.start - a.start).map((e) => [dateKey(e.start), text(clock(e.start)), text(clock(e.end)), minutes(e.end - e.start), text((e.kind === "label" && s.labels.find((l) => l.id === e.ref)?.name) || e.name), { task: "Task", label: "Distraction", break: "Break" }[e.kind], e.area || "", seconds(e.end - e.start)])],
+    "Closer notes": [["Label", "Note to myself"], ...s.labels.flatMap((l) => (l.notes || []).map((n) => [text(l.name), text(n.text)]))],
     "Closer days": [["Date", "Planned", "Done", ...AREAS.map((a) => a + " (min)"), "Distracted (min)", "Breaks (min)", "What matters %", "Distracted %", "Distracted (sec)", "Times distracted"], ...days.reverse()],
   };
 }
@@ -161,11 +167,11 @@ export function createSync(app, store, send = post) {
     get url() { return conf?.url; },
     get savedAt() { return conf?.savedAt || 0; },
     get waiting() { return me.on && !same(shared(app.get()), conf.base); },
-    prepare() { if (!conf) { conf = { key: newKey() }; keep(); } return conf.key; },
-    connect(c) { conf = { ...conf, ...c, rev: -1, base: null, savedAt: 0 }; keep(); return me.now(); },
+    prepare() { if (!conf) { conf = { key: newKey(), format: FORMAT }; keep(); } return conf.key; },
+    connect(c) { conf = { ...conf, ...c, format: FORMAT, rev: -1, base: null, savedAt: 0 }; keep(); return me.now(); },
     disconnect() { clearTimeout(timer); conf = null; me.problem = ""; store.removeItem(SYNC_KEY); },
     /** A connection that never worked: keep the key, because the script may already hold it. */
-    unlink() { clearTimeout(timer); conf = { key: conf.key }; me.problem = ""; keep(); },
+    unlink() { clearTimeout(timer); conf = { key: conf.key, format: FORMAT }; me.problem = ""; keep(); },
     /** Another tab on this device has moved on. */
     reload() { conf = read(); },
     /** Forget what was last agreed, so an empty device is never mistaken for one where everything was deleted. */
@@ -181,7 +187,12 @@ export function createSync(app, store, send = post) {
       return running;
     },
   };
-  function read() { try { return JSON.parse(store.getItem(SYNC_KEY)); } catch { return null; } }
+  function read() {
+    let c = null;
+    try { c = JSON.parse(store.getItem(SYNC_KEY)); } catch { return null; }
+    if (c && c.format !== FORMAT) { c.format = FORMAT; if (c.url) c.rev = -1; } // this version understands more, so read the Sheet afresh
+    return c;
+  }
   function keep() { try { store.setItem(SYNC_KEY, JSON.stringify(conf)); } catch { /* the app already warns when saving fails */ } }
 
   async function ask(c, body) {
@@ -205,7 +216,7 @@ export function createSync(app, store, send = post) {
         if (!theirs) throw new Problem(PROBLEMS.data);
         theirs = shared(theirs);
         const mine = shared(app.get());
-        app.set(structuredClone(c.base ? merge(c.base, mine, theirs) : firstMerge(mine, theirs))); // a copy: the app changes its data in place, and `base` must not move with it
+        app.set(structuredClone(keepNotes(c.base ? merge(c.base, mine, theirs) : firstMerge(mine, theirs), mine, c.base))); // a copy: the app changes its data in place, and `base` must not move with it
         c.base = theirs; c.rev = r.rev;
       }
       if (same(shared(app.get()), c.base)) { c.savedAt = Date.now(); keep(); return; }
